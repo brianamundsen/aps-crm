@@ -39,35 +39,96 @@ var SB_URL="https://nghfnuhssyknbjagldxh.supabase.co";
 var SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5naGZudWhzc3lrbmJqYWdsZHhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDc0ODYsImV4cCI6MjA5NjYyMzQ4Nn0.OR40jInOS9VxFtLTK9vHYyFhuJVGwnUoYC60zEJI0CQ";
 var HDRS={"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":"application/json","Prefer":"return=representation"};
 
+/* ── AUTH (Supabase Auth — each staff member has their own login) ── */
+var SESSION=null,STAFF=[],MY_LOCS=[];
+function setAuthHeader(){HDRS.Authorization="Bearer "+(SESSION?SESSION.access_token:SB_KEY);}
+function saveSession(sess){SESSION=sess;try{localStorage.setItem("aps_session",JSON.stringify(sess));}catch(e){}setAuthHeader();}
+function clearSession(){SESSION=null;STAFF=[];MY_LOCS=[];try{localStorage.removeItem("aps_session");}catch(e){}setAuthHeader();}
+function sessFrom(d,user){return{access_token:d.access_token,refresh_token:d.refresh_token,expires_at:d.expires_at||Math.floor(Date.now()/1000)+(parseInt(d.expires_in)||3600),user:user||d.user||null};}
+async function authReq(path,body,method){
+  var r=await fetch(SB_URL+"/auth/v1/"+path,{method:method||"POST",headers:{"apikey":SB_KEY,"Content-Type":"application/json","Authorization":"Bearer "+(SESSION?SESSION.access_token:SB_KEY)},body:body?JSON.stringify(body):undefined});
+  var t=await r.text();var d={};try{d=t?JSON.parse(t):{};}catch(e){}
+  if(!r.ok)throw new Error(d.error_description||d.msg||d.message||d.error||("HTTP "+r.status));
+  return d;
+}
+async function signIn(email,pw){var d=await authReq("token?grant_type=password",{email:email,password:pw});saveSession(sessFrom(d));}
+async function signUp(email,pw){var d=await authReq("signup",{email:email,password:pw});if(d.access_token){saveSession(sessFrom(d));return true;}return false;}
+async function sendReset(email){await authReq("recover?redirect_to="+encodeURIComponent(window.location.origin+"/"),{email:email});}
+async function updatePassword(pw){await ensureFresh();await authReq("user",{password:pw},"PUT");}
+async function refreshSession(){var d=await authReq("token?grant_type=refresh_token",{refresh_token:SESSION.refresh_token});saveSession(sessFrom(d));}
+var _refreshing=null;
+async function ensureFresh(){
+  if(!SESSION||SESSION.expires_at-90>Date.now()/1000)return;
+  if(!_refreshing)_refreshing=refreshSession().finally(function(){_refreshing=null;});
+  try{await _refreshing;}catch(e){clearSession();S.screen="setup";render();throw new Error("Your session expired — please sign in again.");}
+}
+async function signOutAll(){try{await authReq("logout",null);}catch(e){}clearSession();
+  ADMIN_MODE=false;ADMIN_READONLY=false;S_LOC_FILTER=null;LOCATION={id:null,name:"",code:""};LOCATION_CODE="";S.athletes=[];S.selId=null;
+  PIPE.loaded=false;PIPE.contacts=[];window.history.replaceState({},"","/");S.screen="setup";render();}
+function isAdminUser(){return STAFF.some(function(r){return r.role==="admin";});}
+function myRole(){if(isAdminUser())return "admin";for(var i=0;i<STAFF.length;i++)if(STAFF[i].location_id===LOCATION.id)return STAFF[i].role;return null;}
+function canManage(){var r=myRole();return r==="owner"||r==="admin";}
+async function enterApp(){
+  S.screen="loading";render();
+  try{
+    await ensureFresh();
+    STAFF=await apiGet("aps_staff?user_id=eq."+SESSION.user.id+"&select=*");
+    if(!STAFF.length){S.screen="newloc";render();return;}
+    MY_LOCS=await dbLoadAllLocations();
+    var pick=null;
+    if(LOCATION_CODE){for(var i=0;i<MY_LOCS.length;i++)if(MY_LOCS[i].code===LOCATION_CODE)pick=MY_LOCS[i];}
+    if(!pick&&MY_LOCS.length===1)pick=MY_LOCS[0];
+    if(pick)enterLocation(pick);
+    else if(!MY_LOCS.length){S.screen="newloc";render();}
+    else{S.screen="pickloc";render();}
+  }catch(e){toast("Sign-in problem: "+e.message,false);S.screen="setup";render();}
+}
+function enterLocation(loc){
+  ADMIN_MODE=false;ADMIN_READONLY=false;S_LOC_FILTER=null;LOCATION=loc;LOCATION_CODE=loc.code;
+  PIPE.loaded=false;PIPE.contacts=[];S.selId=null;
+  window.history.replaceState({},"","?location="+loc.code);
+  S.screen="loading";render();loadAthletes();
+}
+function enterAllLocations(){
+  ADMIN_MODE=true;ADMIN_READONLY=true;S_LOC_FILTER=null;LOCATION={id:null,name:"All Locations",code:""};LOCATION_CODE="";
+  PIPE.loaded=false;PIPE.contacts=[];S.selId=null;window.history.replaceState({},"","/");
+  S.screen="loading";render();loadAthletes();
+}
+async function fnCall(name,body){
+  await ensureFresh();
+  var r=await fetch("/.netlify/functions/"+name,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+(SESSION?SESSION.access_token:"")},body:JSON.stringify(body||{})});
+  var t=await r.text();var d={};try{d=t?JSON.parse(t):{};}catch(e){d={error:t};}
+  if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d;
+}
+async function connectStripe(){
+  try{toast("Opening Stripe…",true);var d=await fnCall("aps-connect-onboard",{locationId:LOCATION.id});window.location.href=d.url;}
+  catch(e){toast("Stripe: "+e.message,false);}
+}
+try{var _s=JSON.parse(localStorage.getItem("aps_session")||"null");if(_s&&_s.access_token&&_s.user)saveSession(_s);}catch(e){}
+
 function toast(msg,ok){var t=document.getElementById("toast");t.textContent=msg;t.style.cssText="position:fixed;bottom:20px;right:20px;padding:10px 18px;border-radius:9px;font-size:13px;font-weight:700;z-index:999;display:block;background:"+(ok!==false?"rgba(34,197,94,.15)":"rgba(248,113,113,.15)")+";border:1px solid "+(ok!==false?"#22c55e":"#f87171")+";color:"+(ok!==false?"#22c55e":"#f87171");clearTimeout(t._t);t._t=setTimeout(function(){t.style.display="none";},3000);}
 
 /* ── URL params ── */
 var params=new URLSearchParams(window.location.search);
 var LOCATION_CODE=(params.get("location")||"").toUpperCase().trim();
-var SHARE_ID=params.get("athlete")?parseInt(params.get("athlete")):null;
-var PBOOK_ID=params.get("book")?parseInt(params.get("book")):null;
+var SHARE_ID=params.get("athlete")||null;
+var PBOOK_ID=params.get("book")||null;
 var PB={contact:null,locationName:"",classes:[],signups:[],loading:true,err:""};
 var LOCATION={id:null,name:"",code:""};
 var ADMIN_MODE=false;
 var ADMIN_READONLY=false;
-var ADMIN_PASSWORD="Amundsen2026";
 var S_LOC_FILTER=null;
 
 /* ── DB ── */
-async function apiGet(path){var r=await fetch(SB_URL+"/rest/v1/"+path,{headers:HDRS});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return JSON.parse(t);}
-async function apiPost(table,body){var r=await fetch(SB_URL+"/rest/v1/"+table,{method:"POST",headers:HDRS,body:JSON.stringify(body)});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return JSON.parse(t);}
-async function apiDelete(table,filter){var r=await fetch(SB_URL+"/rest/v1/"+table+"?"+filter,{method:"DELETE",headers:HDRS});if(!r.ok){var t=await r.text();throw new Error("HTTP "+r.status+" "+t);}}
+async function apiGet(path){await ensureFresh();var r=await fetch(SB_URL+"/rest/v1/"+path,{headers:HDRS});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return JSON.parse(t);}
+async function apiPost(table,body){await ensureFresh();var r=await fetch(SB_URL+"/rest/v1/"+table,{method:"POST",headers:HDRS,body:JSON.stringify(body)});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return JSON.parse(t);}
+async function apiDelete(table,filter){await ensureFresh();var r=await fetch(SB_URL+"/rest/v1/"+table+"?"+filter,{method:"DELETE",headers:HDRS});if(!r.ok){var t=await r.text();throw new Error("HTTP "+r.status+" "+t);}}
 
-async function loadLocation(){
-  var rows=await apiGet("aps_locations?code=eq."+LOCATION_CODE+"&select=*");
-  if(!rows.length)return false;
-  LOCATION=rows[0];return true;
+async function createLocation(name,code){
+  var loc=await apiPost("rpc/aps_create_location",{p_name:name,p_code:code});
+  LOCATION=Array.isArray(loc)?loc[0]:loc;return LOCATION;
 }
-async function createLocation(name,code,password){
-  var rows=await apiPost("aps_locations",{name:name,code:code.toUpperCase(),password:password||""});
-  LOCATION=rows[0];return LOCATION;
-}
-async function dbLoadAllLocations(){return await apiGet("aps_locations?select=*&order=id.asc");}
+async function dbLoadAllLocations(){return await apiGet("aps_locations?select=id,name,code,stripe_account_id,stripe_onboarded&order=name.asc");}
 
 async function dbLoadAthletes(){
   var path=ADMIN_MODE?"aps_athletes?select=*&order=id.asc":"aps_athletes?location_id=eq."+LOCATION.id+"&select=*&order=id.asc";
@@ -75,18 +136,19 @@ async function dbLoadAthletes(){
   if(ADMIN_MODE){
     var locs=await dbLoadAllLocations();
     var locMap={};locs.forEach(function(l){locMap[l.id]=l.name;});
-    return rows.map(function(r){var d=JSON.parse(r.info);d._dbid=r.id;d._locationId=r.location_id;d._locationName=locMap[r.location_id]||"Unknown";return normAthBJ(d);});
+    return rows.map(function(r){var d=JSON.parse(r.info);d._dbid=r.id;d._share=r.share_token;d._locationId=r.location_id;d._locationName=locMap[r.location_id]||"Unknown";return normAthBJ(d);});
   }
-  return rows.map(function(r){var d=JSON.parse(r.info);d._dbid=r.id;return normAthBJ(d);});
+  return rows.map(function(r){var d=JSON.parse(r.info);d._dbid=r.id;d._share=r.share_token;return normAthBJ(d);});
 }
 async function dbInsert(athData){
   var rows=await apiPost("aps_athletes",{location_id:LOCATION.id,info:JSON.stringify(athData)});
-  var d=JSON.parse(rows[0].info);d._dbid=rows[0].id;return d;
+  var d=JSON.parse(rows[0].info);d._dbid=rows[0].id;d._share=rows[0].share_token;return d;
 }
 async function dbUpdate(id,athData){
+  await ensureFresh();
   var r=await fetch(SB_URL+"/rest/v1/aps_athletes?id=eq."+id,{method:"PATCH",headers:HDRS,body:JSON.stringify({info:JSON.stringify(athData)})});
   var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);
-  var rows=JSON.parse(t);var d=JSON.parse(rows[0].info);d._dbid=rows[0].id;return d;
+  var rows=JSON.parse(t);var d=JSON.parse(rows[0].info);d._dbid=rows[0].id;d._share=rows[0].share_token;return d;
 }
 async function dbDelete(id){await apiDelete("aps_athletes","id=eq."+id);}
 
@@ -327,7 +389,7 @@ function buildShareView(){
   ap(h,icon,titles);wrap.appendChild(h);
 
   var body=div("flex:1;overflow-y:auto;padding:20px");
-  var ath=null;for(var i=0;i<S.athletes.length;i++){if(S.athletes[i]._dbid===SHARE_ID){ath=S.athletes[i];break;}}
+  var ath=S.athletes[0]||null;
   if(!ath){ap(body,mk("p","color:#64748b;text-align:center;padding-top:80px;font-size:14px","Athlete report not found."));wrap.appendChild(body);return wrap;}
 
   var ag=ageGrp(ath.age);
@@ -378,140 +440,166 @@ function buildShareView(){
   wrap.appendChild(body);return wrap;
 }
 
-/* ── SETUP SCREEN ── */
+/* ── AUTH SCREENS ── */
+var AUTHUI={email:"",msg:"",err:"",busy:false};
+function authBox(title,sub){
+  var wrap=div("flex:1;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto");
+  var box=div("background:#0b1527;border:1px solid #1a2d50;border-radius:16px;padding:32px;max-width:420px;width:100%");
+  ap(box,mk("div","font-size:24px;font-weight:800;color:#f1f5f9;margin-bottom:4px",title),mk("p","color:#64748b;font-size:13px;margin-bottom:24px",sub));
+  ap(wrap,box);return{wrap:wrap,box:box};
+}
+var AIS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:14px;outline:none;margin-bottom:14px;font-family:inherit";
+var ABTN="background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:9px;padding:12px 28px;color:#fff;font-size:14px;font-weight:800;cursor:pointer;width:100%;margin-top:4px";
+function authInput(type,ph,val){var i=mk("input",AIS);i.type=type;i.placeholder=ph;if(val)i.value=val;return i;}
+function authNote(box){
+  if(AUTHUI.err)ap(box,mk("p","color:#f87171;font-size:13px;margin-bottom:12px",AUTHUI.err));
+  if(AUTHUI.msg)ap(box,mk("p","color:#34d399;font-size:13px;margin-bottom:12px",AUTHUI.msg));
+}
+function authLink(text,fn){var l=mk("div","font-size:13px;color:#3b82f6;cursor:pointer;margin-top:14px;text-align:center",text);l.onclick=function(){AUTHUI.err="";AUTHUI.msg="";fn();};return l;}
+
+/* Sign in */
 function buildSetup(){
-  var wrap=div("flex:1;display:flex;align-items:center;justify-content:center;padding:20px");
-  var box=div("background:#0b1527;border:1px solid #1a2d50;border-radius:16px;padding:32px;max-width:420px;width:100%");
-  ap(box,mk("div","font-size:28px;font-weight:800;color:#f1f5f9;margin-bottom:4px","⚡ ATHLETE PERFORMANCE SCORE"),
-         mk("p","color:#64748b;font-size:13px;margin-bottom:28px","Select your location and enter your password to continue."));
-
-  var IS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:14px;outline:none;margin-bottom:14px;font-family:inherit";
-
-  var locSel=document.createElement("select");locSel.style.cssText=IS+"cursor:pointer";
-  var defaultOpt=document.createElement("option");defaultOpt.value="";defaultOpt.textContent="Loading locations...";defaultOpt.disabled=true;defaultOpt.selected=true;
-  locSel.appendChild(defaultOpt);
-
-  var passInp=mk("input",IS+"margin-bottom:6px");
-  passInp.type="password";passInp.placeholder="Password";
-
-  var errMsg=mk("p","color:#f87171;font-size:13px;margin-bottom:12px;display:none","");
-
-  var btn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:9px;padding:12px 28px;color:#fff;font-size:14px;font-weight:800;cursor:pointer;width:100%;margin-top:8px","Enter");
-  btn.onclick=function(){
-    var selLoc=locSel.value;
-    var pass=passInp.value;
-    if(!selLoc){errMsg.textContent="Please select a location.";errMsg.style.display="block";return;}
-    errMsg.style.display="none";
-
-    if(selLoc==="__ADMIN__"){
-      if(!pass){errMsg.textContent="Password required.";errMsg.style.display="block";return;}
-      if(pass!==ADMIN_PASSWORD){errMsg.textContent="Incorrect admin password.";errMsg.style.display="block";return;}
-      ADMIN_MODE=true;ADMIN_READONLY=true;S_LOC_FILTER=null;
-      LOCATION={id:null,name:"Admin (Read-Only)",code:"ADMIN"};
-      S.screen="loading";render();loadAthletes();return;
-    }
-
-    var loc=null;for(var i=0;i<locSel._locs.length;i++){if(String(locSel._locs[i].id)===selLoc){loc=locSel._locs[i];break;}}
-    if(!loc){errMsg.textContent="Location not found.";errMsg.style.display="block";return;}
-    if(!loc.password){LOCATION=loc;LOCATION_CODE=loc.code;S.screen="setpassword";render();return;}
-    if(!pass){errMsg.textContent="Password required.";errMsg.style.display="block";return;}
-    if(loc.password!==pass){errMsg.textContent="Incorrect password.";errMsg.style.display="block";return;}
-    ADMIN_MODE=false;ADMIN_READONLY=false;LOCATION=loc;LOCATION_CODE=loc.code;
-    window.history.replaceState({},"","?location="+loc.code);
-    S.screen="loading";render();loadAthletes();
+  var x=authBox("⚡ ATHLETE PERFORMANCE SCORE","Sign in with your staff email and password.");
+  var em=authInput("email","Email",AUTHUI.email),pw=authInput("password","Password");
+  var btn=mk("button",ABTN,AUTHUI.busy?"Signing in…":"Sign In");btn.disabled=AUTHUI.busy;
+  btn.onclick=async function(){
+    AUTHUI.email=em.value.trim();AUTHUI.err="";AUTHUI.msg="";
+    if(!AUTHUI.email||!pw.value){AUTHUI.err="Enter your email and password.";render();return;}
+    AUTHUI.busy=true;render();
+    try{await signIn(AUTHUI.email,pw.value);AUTHUI.busy=false;enterApp();}
+    catch(e){AUTHUI.busy=false;AUTHUI.err=/invalid/i.test(e.message)?"Wrong email or password.":e.message;render();}
   };
-  passInp.addEventListener("keydown",function(e){if(e.key==="Enter")btn.click();});
-
-  ap(box,lbl("Location"),locSel,lbl("Password"),passInp,errMsg,btn);
-
-  var div2=mk("div","border-top:1px solid #1a2d50;margin:24px 0");
-  var newLink=div("font-size:13px;color:#64748b;text-align:center;cursor:pointer");
-  newLink.innerHTML="New location? <span style='color:#3b82f6;font-weight:600;text-decoration:underline'>Set one up →</span>";
-  newLink.onclick=function(){S.screen="register";render();};
-  ap(box,div2,newLink);
-  ap(wrap,box);
-
-  dbLoadAllLocations().then(function(locs){
-    locSel.innerHTML="";
-    var adminOpt=document.createElement("option");adminOpt.value="__ADMIN__";adminOpt.textContent="🔑 Admin (Read-Only)";
-    locSel.appendChild(adminOpt);
-    var sep=document.createElement("option");sep.disabled=true;sep.textContent="──────────────";locSel.appendChild(sep);
-    if(!locs.length){
-      var o=document.createElement("option");o.value="";o.textContent="No locations yet — set one up below";o.disabled=true;locSel.appendChild(o);
-    } else {
-      var o=document.createElement("option");o.value="";o.textContent="Select your location...";o.disabled=true;o.selected=true;locSel.appendChild(o);
-      locs.forEach(function(loc){var op=document.createElement("option");op.value=String(loc.id);op.textContent=loc.name;locSel.appendChild(op);});
-    }
-    locSel._locs=locs;
-  }).catch(function(){
-    locSel.innerHTML="";var o=document.createElement("option");o.value="";o.textContent="Error loading locations";o.disabled=true;o.selected=true;locSel.appendChild(o);
-    locSel._locs=[];
-  });
-
-  return wrap;
+  pw.addEventListener("keydown",function(e){if(e.key==="Enter")btn.click();});
+  ap(x.box,lbl("Email"),em,lbl("Password"),pw);authNote(x.box);ap(x.box,btn);
+  ap(x.box,authLink("Forgot password?",function(){AUTHUI.email=em.value.trim();S.screen="forgot";render();}));
+  ap(x.box,mk("div","border-top:1px solid #1a2d50;margin:20px 0 0"));
+  ap(x.box,authLink("New gym? Create an account →",function(){S.screen="register";render();}));
+  return x.wrap;
 }
 
-/* ── REGISTER NEW LOCATION ── */
+/* Forgot password */
+function buildForgot(){
+  var x=authBox("Reset Password","We'll email you a link to set a new password.");
+  var em=authInput("email","Email",AUTHUI.email);
+  var btn=mk("button",ABTN,AUTHUI.busy?"Sending…":"Send Reset Link");btn.disabled=AUTHUI.busy;
+  btn.onclick=async function(){
+    AUTHUI.email=em.value.trim();AUTHUI.err="";AUTHUI.msg="";
+    if(!AUTHUI.email){AUTHUI.err="Enter your email.";render();return;}
+    AUTHUI.busy=true;render();
+    try{await sendReset(AUTHUI.email);AUTHUI.msg="If that email has an account, a reset link is on its way.";}
+    catch(e){AUTHUI.err=e.message;}
+    AUTHUI.busy=false;render();
+  };
+  ap(x.box,lbl("Email"),em);authNote(x.box);ap(x.box,btn,authLink("← Back to sign in",function(){S.screen="setup";render();}));
+  return x.wrap;
+}
+
+/* Create account (new gym owner) */
 function buildRegister(){
-  var wrap=div("flex:1;display:flex;align-items:center;justify-content:center;padding:20px");
-  var box=div("background:#0b1527;border:1px solid #1a2d50;border-radius:16px;padding:32px;max-width:420px;width:100%");
-  ap(box,mk("div","font-size:22px;font-weight:800;color:#f1f5f9;margin-bottom:4px","New Location Setup"),
-         mk("p","color:#64748b;font-size:13px;margin-bottom:24px","Enter your location details and set a password."));
-  var IS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:14px;outline:none;margin-bottom:14px;font-family:inherit";
-  var nameInp=mk("input",IS);nameInp.placeholder="Location Name (e.g. Lincoln HS Football)";
-  var codeInp=mk("input",IS+"text-transform:uppercase");codeInp.placeholder="Location Code (e.g. LINCOLNHS)";
-  codeInp.addEventListener("input",function(){this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,"");});
-  var passInp=mk("input",IS);passInp.type="password";passInp.placeholder="Set a password";
-  var pass2Inp=mk("input",IS);pass2Inp.type="password";pass2Inp.placeholder="Confirm password";
-  var errMsg=mk("p","color:#f87171;font-size:13px;margin-bottom:12px;display:none","");
-  var btn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:9px;padding:12px 28px;color:#fff;font-size:14px;font-weight:800;cursor:pointer;width:100%","Create Location");
-  btn.onclick=function(){
-    var name=nameInp.value.trim(),code=codeInp.value.trim(),pass=passInp.value,pass2=pass2Inp.value;
-    if(!name||!code||!pass){errMsg.textContent="All fields required.";errMsg.style.display="block";return;}
-    if(pass!==pass2){errMsg.textContent="Passwords don't match.";errMsg.style.display="block";return;}
-    btn.textContent="Creating...";btn.disabled=true;
-    createLocation(name,code,pass).then(function(){
-      window.history.replaceState({},"","?location="+LOCATION.code);
-      LOCATION_CODE=LOCATION.code;
-      S.screen="loading";render();loadAthletes();
-    }).catch(function(err){
-      btn.textContent="Create Location";btn.disabled=false;
-      errMsg.textContent="Error: "+err.message;errMsg.style.display="block";
-    });
+  var x=authBox("Create Your Account","Step 1 of 2 — your login. Next you'll name your location.");
+  var em=authInput("email","Email",AUTHUI.email),p1=authInput("password","Password (8+ characters)"),p2=authInput("password","Confirm password");
+  var btn=mk("button",ABTN,AUTHUI.busy?"Creating…":"Create Account");btn.disabled=AUTHUI.busy;
+  btn.onclick=async function(){
+    AUTHUI.email=em.value.trim();AUTHUI.err="";AUTHUI.msg="";
+    if(!AUTHUI.email||!p1.value){AUTHUI.err="Email and password are required.";render();return;}
+    if(p1.value.length<8){AUTHUI.err="Use at least 8 characters.";render();return;}
+    if(p1.value!==p2.value){AUTHUI.err="Passwords don't match.";render();return;}
+    AUTHUI.busy=true;render();
+    try{
+      var signedIn=await signUp(AUTHUI.email,p1.value);AUTHUI.busy=false;
+      if(signedIn){S.screen="newloc";render();}
+      else{AUTHUI.msg="Check your email to confirm your account, then sign in.";S.screen="setup";render();}
+    }catch(e){AUTHUI.busy=false;AUTHUI.err=e.message;render();}
   };
-  var backLink=mk("div","font-size:13px;color:#3b82f6;cursor:pointer;margin-top:16px;text-align:center","← Back to login");
-  backLink.onclick=function(){S.screen="setup";render();};
-  ap(box,lbl("Location Name"),nameInp,lbl("Location Code"),codeInp,lbl("Password"),passInp,lbl("Confirm Password"),pass2Inp,errMsg,btn,backLink);
-  ap(wrap,box);return wrap;
+  ap(x.box,lbl("Email"),em,lbl("Password"),p1,lbl("Confirm Password"),p2);authNote(x.box);
+  ap(x.box,btn,authLink("← Back to sign in",function(){S.screen="setup";render();}));
+  return x.wrap;
 }
 
-/* ── FIRST LOGIN — SET PASSWORD ── */
+/* Create location (signed-in user with no location yet, or owner adding another) */
+function buildNewLocation(){
+  var x=authBox("Set Up Your Location","You'll be the owner and can invite your coaches after.");
+  var nameInp=authInput("text","Location Name (e.g. Parisi Mishawaka)"),codeInp=authInput("text","Location Code (e.g. MISHAWAKA)");
+  codeInp.style.textTransform="uppercase";
+  codeInp.addEventListener("input",function(){this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,"");});
+  var btn=mk("button",ABTN,AUTHUI.busy?"Creating…":"Create Location");btn.disabled=AUTHUI.busy;
+  btn.onclick=async function(){
+    AUTHUI.err="";var name=nameInp.value.trim(),code=codeInp.value.trim();
+    if(!name||!code){AUTHUI.err="Name and code are required.";render();return;}
+    AUTHUI.busy=true;render();
+    try{var loc=await createLocation(name,code);AUTHUI.busy=false;LOCATION_CODE=loc.code;enterApp();}
+    catch(e){AUTHUI.busy=false;AUTHUI.err=/already taken/i.test(e.message)?"That location code is already taken.":e.message;render();}
+  };
+  ap(x.box,lbl("Location Name"),nameInp,lbl("Location Code"),codeInp);authNote(x.box);ap(x.box,btn);
+  if(MY_LOCS.length)ap(x.box,authLink("← Back to my locations",function(){S.screen="pickloc";render();}));
+  ap(x.box,authLink("Sign out",signOutAll));
+  return x.wrap;
+}
+
+/* Set new password (from reset or invite email) */
 function buildSetPassword(){
-  var wrap=div("flex:1;display:flex;align-items:center;justify-content:center;padding:20px");
-  var box=div("background:#0b1527;border:1px solid #1a2d50;border-radius:16px;padding:32px;max-width:420px;width:100%");
-  ap(box,mk("div","font-size:22px;font-weight:800;color:#f1f5f9;margin-bottom:4px","Welcome, "+LOCATION.name+"!"),
-         mk("p","color:#64748b;font-size:13px;margin-bottom:24px","First time logging in. Set a password for your location."));
-  var IS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:10px 12px;color:#e2e8f0;font-size:14px;outline:none;margin-bottom:14px;font-family:inherit";
-  var p1=mk("input",IS);p1.type="password";p1.placeholder="Create a password";
-  var p2=mk("input",IS);p2.type="password";p2.placeholder="Confirm password";
-  var errMsg=mk("p","color:#f87171;font-size:13px;margin-bottom:12px;display:none","");
-  var btn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:9px;padding:12px 28px;color:#fff;font-size:14px;font-weight:800;cursor:pointer;width:100%","Set Password & Enter");
-  btn.onclick=function(){
-    var pass=p1.value,pass2=p2.value;
-    if(!pass){errMsg.textContent="Password required.";errMsg.style.display="block";return;}
-    if(pass!==pass2){errMsg.textContent="Passwords don't match.";errMsg.style.display="block";return;}
-    btn.textContent="Saving...";btn.disabled=true;
-    fetch(SB_URL+"/rest/v1/aps_locations?id=eq."+LOCATION.id,{method:"PATCH",headers:HDRS,body:JSON.stringify({password:pass})})
-      .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);LOCATION.password=pass;
-        window.history.replaceState({},"","?location="+LOCATION.code);
-        S.screen="loading";render();loadAthletes();
-      }).catch(function(err){btn.textContent="Set Password & Enter";btn.disabled=false;errMsg.textContent="Error: "+err.message;errMsg.style.display="block";});
+  var x=authBox("Set Your Password",(SESSION&&SESSION.user&&SESSION.user.email)?("For "+SESSION.user.email):"Choose a new password.");
+  var p1=authInput("password","New password (8+ characters)"),p2=authInput("password","Confirm password");
+  var btn=mk("button",ABTN,AUTHUI.busy?"Saving…":"Save Password & Continue");btn.disabled=AUTHUI.busy;
+  btn.onclick=async function(){
+    AUTHUI.err="";
+    if(p1.value.length<8){AUTHUI.err="Use at least 8 characters.";render();return;}
+    if(p1.value!==p2.value){AUTHUI.err="Passwords don't match.";render();return;}
+    AUTHUI.busy=true;render();
+    try{await updatePassword(p1.value);AUTHUI.busy=false;toast("Password saved",true);enterApp();}
+    catch(e){AUTHUI.busy=false;AUTHUI.err=e.message;render();}
   };
   p2.addEventListener("keydown",function(e){if(e.key==="Enter")btn.click();});
-  var backLink=mk("div","font-size:13px;color:#3b82f6;cursor:pointer;margin-top:16px;text-align:center","← Back to login");
-  backLink.onclick=function(){S.screen="setup";render();};
-  ap(box,lbl("New Password"),p1,lbl("Confirm Password"),p2,errMsg,btn,backLink);
-  ap(wrap,box);return wrap;
+  ap(x.box,lbl("New Password"),p1,lbl("Confirm Password"),p2);authNote(x.box);ap(x.box,btn);
+  return x.wrap;
+}
+
+/* Choose location (multi-location owners and admins) */
+function buildPickLocation(){
+  var x=authBox("Choose a Location",SESSION&&SESSION.user?SESSION.user.email:"");
+  MY_LOCS.forEach(function(l){
+    var b=mk("button","width:100%;text-align:left;background:#080f1e;border:1px solid #1a2d50;border-radius:9px;padding:12px 14px;margin-bottom:8px;cursor:pointer;color:#f1f5f9;font-weight:700;font-size:14px",l.name);
+    ap(b,mk("div","font-size:11px;color:#64748b;font-weight:600;margin-top:2px",l.code));
+    b.onclick=function(){enterLocation(l);};x.box.appendChild(b);
+  });
+  if(MY_LOCS.length>1){var all=mk("button","width:100%;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:9px;padding:12px 14px;margin:6px 0 8px;cursor:pointer;color:#f59e0b;font-weight:700;font-size:13px","📊 All locations (read-only overview)");all.onclick=enterAllLocations;x.box.appendChild(all);}
+  ap(x.box,authLink("+ Add another location",function(){S.screen="newloc";render();}),authLink("Sign out",signOutAll));
+  return x.wrap;
+}
+
+/* ── TEAM (owners invite coaches) ── */
+var TEAM=null;
+async function teamOpen(){TEAM={list:null,email:"",role:"coach",err:"",msg:"",busy:false};render();await teamLoad();}
+async function teamLoad(){try{TEAM.list=await apiGet("aps_staff?location_id=eq."+LOCATION.id+"&select=id,user_id,email,role,created_at&order=created_at.asc");}catch(e){TEAM.err=e.message;TEAM.list=[];}render();}
+async function teamInvite(){
+  TEAM.err="";TEAM.msg="";if(!TEAM.email){TEAM.err="Enter an email.";render();return;}
+  TEAM.busy=true;render();
+  try{var d=await fnCall("aps-invite-staff",{locationId:LOCATION.id,email:TEAM.email,role:TEAM.role});
+    TEAM.msg=d.invited?("Invite emailed to "+TEAM.email):(TEAM.email+" added");TEAM.email="";}
+  catch(e){TEAM.err=e.message;}
+  TEAM.busy=false;await teamLoad();
+}
+async function teamRemove(id){try{await apiDelete("aps_staff","id=eq."+id);await teamLoad();}catch(e){TEAM.err=e.message;render();}}
+function buildTeamModal(){
+  var root=div("");var scrim=div("position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:80");scrim.onclick=function(){TEAM=null;render();};
+  var card=div("position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(460px,94vw);max-height:88vh;overflow-y:auto;background:#0b1527;border:1px solid #1a2d50;border-radius:14px;padding:22px;z-index:81");
+  ap(card,mk("div","font-size:17px;font-weight:800;color:#f1f5f9;margin-bottom:4px","👥 Team — "+LOCATION.name),mk("div","font-size:12px;color:#64748b;margin-bottom:16px","Owners can manage payments and staff. Coaches can work athletes, leads and classes."));
+  if(TEAM.list===null)ap(card,mk("div","color:#3b82f6;font-size:13px;padding:10px 0","Loading…"));
+  else TEAM.list.forEach(function(m){
+    var row=div("display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #1a2535;gap:8px");
+    ap(row,mk("div","font-size:13px;color:#e2e8f0",(m.email||"(no email)")+(m.user_id===SESSION.user.id?" (you)":"")),mk("div","font-size:11px;font-weight:800;color:"+(m.role==="owner"?"#f59e0b":"#60a5fa")+";text-transform:uppercase",m.role));
+    if(m.user_id!==SESSION.user.id){var x=mk("button","background:transparent;border:1px solid #1a2d50;color:#f87171;border-radius:7px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer","Remove");x.onclick=function(){if(confirm("Remove "+(m.email||"this person")+" from "+LOCATION.name+"?"))teamRemove(m.id);};ap(row,x);}
+    card.appendChild(row);
+  });
+  var f=div("margin-top:16px;display:flex;gap:8px;flex-wrap:wrap");
+  var em=mk("input","flex:1;min-width:180px;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:9px 11px;color:#e2e8f0;outline:none");em.type="email";em.placeholder="coach@email.com";em.value=TEAM.email;em.oninput=function(){TEAM.email=em.value.trim();};
+  var rs=document.createElement("select");rs.style.cssText="background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:9px;color:#e2e8f0";[["coach","Coach"],["owner","Owner"]].forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];if(TEAM.role===o[0])op.selected=true;rs.appendChild(op);});rs.onchange=function(){TEAM.role=rs.value;};
+  var ib=mk("button","background:#dc2626;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer",TEAM.busy?"Sending…":"Invite");ib.disabled=TEAM.busy;ib.onclick=teamInvite;
+  ap(f,em,rs,ib);card.appendChild(f);
+  if(TEAM.err)ap(card,mk("div","color:#f87171;font-size:12px;margin-top:10px",TEAM.err));
+  if(TEAM.msg)ap(card,mk("div","color:#34d399;font-size:12px;margin-top:10px",TEAM.msg));
+  var close=mk("button","margin-top:16px;background:transparent;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer","Close");close.onclick=function(){TEAM=null;render();};card.appendChild(close);
+  root.appendChild(scrim);root.appendChild(card);return root;
 }
 
 /* ── HEADER ── */
@@ -519,7 +607,7 @@ function buildHeader(){
   var h=div("background:linear-gradient(135deg,#060c1a,#0a1535);border-bottom:1px solid #1e3a6b;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0");
   var icon=div("width:38px;height:38px;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:19px");icon.textContent="⚡";
   var titles=div("");
-  var subLabel=ADMIN_READONLY?"🔑 ADMIN — READ-ONLY — ALL LOCATIONS":(LOCATION.name||"Athlete Performance Score");
+  var subLabel=ADMIN_READONLY?"📊 ALL LOCATIONS — READ-ONLY":(LOCATION.name||"Athlete Performance Score");
   ap(titles,mk("div","font-size:17px;font-weight:800;color:#f1f5f9","ATHLETE PERFORMANCE SCORE"),
             mk("div","font-size:10px;color:"+(ADMIN_READONLY?"#f59e0b":"#3b82f6")+";letter-spacing:.08em;text-transform:uppercase;font-weight:600",subLabel));
   var left=div("display:flex;align-items:center;gap:12px");ap(left,icon,titles);
@@ -537,25 +625,25 @@ function buildHeader(){
     var switchBtn=mk("button","background:transparent;border:1px solid #1e3a6b;border-radius:8px;padding:8px 10px;color:#64748b;font-size:11px;font-weight:600;cursor:pointer","↩ Switch Location");
     switchBtn.onclick=function(){
       LOCATION={id:null,name:"",code:""};LOCATION_CODE="";S.athletes=[];S.selId=null;
-      window.history.replaceState({},"","?");
-      S.screen="setup";render();
+      window.history.replaceState({},"","/");
+      S.screen="pickloc";render();
     };
+    if(MY_LOCS.length<2)switchBtn.style.display="none";
     var toolsWrap=div("position:relative");
     var toolsBtn=mk("button","background:transparent;border:1px solid #1e3a6b;border-radius:8px;padding:8px 10px;color:#94a3b8;font-size:11px;font-weight:600;cursor:pointer","🛠 Tools ▾");
     var toolsMenu=div("display:none;position:absolute;top:calc(100% + 6px);right:0;background:#0d1829;border:1px solid #1e3a6b;border-radius:9px;padding:6px;min-width:180px;z-index:50;box-shadow:0 8px 24px rgba(0,0,0,.4)");
     function toolLink(label,href){
       var a=mk("a",null,label);
-      a.href=href+(LOCATION.code?("?location="+LOCATION.code):"");
+      if(typeof href==="function"){a.href="#";a.onclick=function(e){e.preventDefault();toolsMenu.style.display="none";href();};}
+      else a.href=href+(LOCATION.code?("?location="+LOCATION.code):"");
       a.style.cssText="display:block;padding:9px 11px;border-radius:6px;color:#e2e8f0;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap";
       a.onmouseover=function(){a.style.background="#132040";};
       a.onmouseout=function(){a.style.background="transparent";};
       return a;
     }
-    ap(toolsMenu,
-      toolLink("📥 Import Athletes","import-athletes.html"),
-      toolLink("💳 Connect Stripe","connect-test.html"),
-      toolLink("📝 Signup Page","signup.html")
-    );
+    ap(toolsMenu,toolLink("📥 Import Athletes","import-athletes.html"),toolLink("📝 Signup Page","signup.html"));
+    if(canManage())ap(toolsMenu,toolLink("👥 Team",teamOpen),toolLink(LOCATION.stripe_onboarded?"💳 Stripe Dashboard":"💳 Connect Stripe",connectStripe));
+    ap(toolsMenu,toolLink("🚪 Sign Out",signOutAll));
     toolsBtn.onclick=function(e){
       e.stopPropagation();
       toolsMenu.style.display=(toolsMenu.style.display==="none")?"block":"none";
@@ -565,7 +653,7 @@ function buildHeader(){
     ap(right,addBtn,toolsWrap,switchBtn);
   } else {
     var signOut=mk("button","background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:8px;padding:6px 10px;color:#f59e0b;font-size:11px;font-weight:600;cursor:pointer","↩ Sign Out");
-    signOut.onclick=function(){ADMIN_MODE=false;ADMIN_READONLY=false;S_LOC_FILTER=null;LOCATION={id:null,name:"",code:""};S.screen="setup";S.athletes=[];render();};
+    signOut.onclick=function(){S.athletes=[];S.screen="pickloc";render();};signOut.textContent="↩ Locations";
     right.appendChild(signOut);
   }
   ap(h,left,right);return h;
@@ -609,7 +697,7 @@ var PADD=null;
 var PAY=null;
 var MSG=null;
 
-async function apiPatch(table,filter,body){var r=await fetch(SB_URL+"/rest/v1/"+table+"?"+filter,{method:"PATCH",headers:HDRS,body:JSON.stringify(body)});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return t?JSON.parse(t):[];}
+async function apiPatch(table,filter,body){await ensureFresh();var r=await fetch(SB_URL+"/rest/v1/"+table+"?"+filter,{method:"PATCH",headers:HDRS,body:JSON.stringify(body)});var t=await r.text();if(!r.ok)throw new Error("HTTP "+r.status+" "+t);return t?JSON.parse(t):[];}
 
 function pipeName(c){return(((c.first_name||"")+" "+(c.last_name||"")).trim())||"Unnamed contact";}
 function pipeMatchesSearch(c){
@@ -1105,7 +1193,9 @@ function copySignupLink(){
   else fail();
 }
 function copyBookingLink(contactId){
-  var url=window.location.origin+window.location.pathname+"?book="+contactId;
+  var tok=null;for(var i=0;i<PIPE.contacts.length;i++)if(PIPE.contacts[i].id===contactId)tok=PIPE.contacts[i].share_token;
+  if(!tok){toast("Couldn't build that link — refresh and try again.",false);return;}
+  var url=window.location.origin+"/?book="+tok;
   function ok(){toast("Booking link copied!",true);}
   function fail(){
     try{
@@ -1336,6 +1426,9 @@ function render(){
   if(S.screen==="loading"){ap(app,mk("div","flex:1;display:flex;align-items:center;justify-content:center;color:#3b82f6;font-size:15px;font-weight:700;letter-spacing:.05em","⚡ Loading..."));return;}
   if(S.screen==="setup"){app.appendChild(buildSetup());return;}
   if(S.screen==="register"){app.appendChild(buildRegister());return;}
+  if(S.screen==="forgot"){app.appendChild(buildForgot());return;}
+  if(S.screen==="newloc"){app.appendChild(buildNewLocation());return;}
+  if(S.screen==="pickloc"){app.appendChild(buildPickLocation());return;}
   if(S.screen==="setpassword"){app.appendChild(buildSetPassword());return;}
   if(PBOOK_ID!==null){app.appendChild(buildParentBookView());return;}
   if(SHARE_ID!==null){app.appendChild(buildShareView());return;}
@@ -1346,6 +1439,7 @@ function render(){
   if(BOOK)app.appendChild(buildBookModal());
   if(PAY)app.appendChild(buildPayModal());
   if(MSG)app.appendChild(buildMsgModal());
+  if(TEAM)app.appendChild(buildTeamModal());
 }
 
 /* ── CAT SCORE ── */
@@ -1536,10 +1630,11 @@ function buildRoster(){
     var btnRow=div("display:flex;gap:8px;flex-wrap:wrap");
     var shareBtn=mk("button","background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);color:#f87171;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer","🔗 Share");
     shareBtn.onclick=(function(id){return function(){
-      var url=window.location.origin+window.location.pathname+"?athlete="+id;
+      if(!id){toast("Save the athlete first, then share.",false);return;}
+      var url=window.location.origin+"/?athlete="+id;
       if(navigator.clipboard){navigator.clipboard.writeText(url).then(function(){toast("Link copied! Send to parent.");});}
       else{prompt("Copy this athlete link:",url);}
-    };})(ath._dbid);
+    };})(ath._share);
     if(!ADMIN_READONLY){
       var newEvalBtn=mk("button","background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);color:#f87171;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer","+ New Evaluation");
       newEvalBtn.onclick=(function(a){return function(){startNewEvaluation(a);};})(ath);
@@ -1841,48 +1936,29 @@ function buildAdd(){
   ap(btns,saveBtn,clrBtn);wrap.appendChild(btns);return wrap;
 }
 
+async function pubGet(action){var r=await fetch("/.netlify/functions/aps-public?action="+action+"&token="+encodeURIComponent(action==="share"?SHARE_ID:PBOOK_ID));var d=await r.json().catch(function(){return{};});if(!r.ok)throw new Error(d.error||"Not found");return d;}
+async function pubPost(body){body.token=PBOOK_ID;var r=await fetch("/.netlify/functions/aps-public",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});var d=await r.json().catch(function(){return{};});if(!r.ok)throw new Error(d.error||"Request failed");return d;}
 function loadShareAthlete(){
-  apiGet("aps_athletes?id=eq."+SHARE_ID+"&select=*").then(function(rows){
-    if(!rows.length){S.loading=false;S.screen="share";S.athletes=[];render();return;}
-    var r=rows[0];
-    var d=JSON.parse(r.info);d._dbid=r.id;d._locationId=r.location_id;
-    S.athletes=[normAthBJ(d)];
+  pubGet("share").then(function(d){
+    var a=JSON.parse(d.info);a._dbid=null;S.athletes=[normAthBJ(a)];LOCATION.name=d.locationName||"";
     S.loading=false;S.screen="share";render();
-    apiGet("aps_locations?id=eq."+r.location_id+"&select=name").then(function(locs){
-      if(locs.length){LOCATION.name=locs[0].name;render();}
-    }).catch(function(){});
-  }).catch(function(err){S.loading=false;S.screen="share";S.athletes=[];render();});
+  }).catch(function(){S.loading=false;S.screen="share";S.athletes=[];render();});
 }
-/* ── PARENT SELF-BOOKING (?book=CONTACT_ID) ── */
+/* ── PARENT SELF-BOOKING (?book=CONTACT_TOKEN) ── */
+function applyBook(d){PB.contact=d.contact;PB.locationName=d.locationName||"";PB.classes=d.classes||[];PB.signups=d.signups||[];PB.loading=false;}
 async function loadParentBook(){
   S.loading=false;S.screen="book";render();
-  try{
-    var rows=await apiGet("aps_contacts?id=eq."+PBOOK_ID+"&select=*");
-    if(!rows.length){PB.err="This booking link isn't valid.";PB.loading=false;render();return;}
-    PB.contact=rows[0];render();
-    try{var locs=await apiGet("aps_locations?id=eq."+PB.contact.location_id+"&select=name");PB.locationName=(locs&&locs[0]&&locs[0].name)||"";}catch(e2){}
-    await loadParentBookData();
-  }catch(e){PB.err="Could not load this booking page.";PB.loading=false;render();}
-}
-async function loadParentBookData(){
-  try{
-    PB.classes=await apiGet("aps_classes?location_id=eq."+PB.contact.location_id+"&select=*&active=eq.true");
-    var today=new Date();today.setHours(0,0,0,0);
-    var endD=new Date(today);endD.setDate(today.getDate()+13);
-    PB.signups=await apiGet("aps_signups?location_id=eq."+PB.contact.location_id+"&session_date=gte."+dstr(today)+"&session_date=lte."+dstr(endD)+"&select=*");
-    PB.loading=false;render();
-  }catch(e){PB.err="Could not load the schedule. Try refreshing.";PB.loading=false;render();}
+  try{applyBook(await pubGet("book"));render();}
+  catch(e){PB.err=e.message||"This booking link isn't valid.";PB.loading=false;render();}
 }
 async function bookParentConfirm(opt){
   if(opt.left<=0){PB.err="That session just filled up — pick another.";render();return;}
-  try{
-    await apiPost("aps_signups",{location_id:PB.contact.location_id,class_id:opt.class.id,contact_id:PBOOK_ID,session_date:opt.date,status:"booked"});
-    PB.err="";await loadParentBookData();
-  }catch(e){PB.err="Couldn't book that session — you may already be booked.";render();}
+  try{applyBook(await pubPost({action:"book",classId:opt.class.id,date:opt.date}));PB.err="";render();}
+  catch(e){PB.err=e.message;render();}
 }
 async function cancelParentSession(sid){
-  try{await apiPatch("aps_signups","id=eq."+sid,{status:"cancelled"});PB.err="";await loadParentBookData();}
-  catch(e){PB.err="Couldn't cancel that booking.";render();}
+  try{applyBook(await pubPost({action:"cancel",signupId:sid}));PB.err="";render();}
+  catch(e){PB.err=e.message;render();}
 }
 function buildParentBookView(){
   var wrap=div("min-height:100vh;display:flex;flex-direction:column;background:#000");
@@ -1898,7 +1974,7 @@ function buildParentBookView(){
   if(PB.err)ap(body,mk("div","background:rgba(248,113,113,.12);border:1px solid #f87171;color:#f87171;border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:16px",PB.err));
   if(PB.loading){ap(body,mk("div","color:#3b82f6;text-align:center;padding:30px;font-size:13px;font-weight:700","⚡ Loading schedule..."));wrap.appendChild(body);return wrap;}
   var today=dstr(new Date());
-  var mine=PB.signups.filter(function(s){return s.contact_id===PBOOK_ID&&s.status!=="cancelled"&&s.session_date>=today;}).sort(function(a,b){return a.session_date.localeCompare(b.session_date);});
+  var mine=PB.signups.filter(function(s){return s.mine&&s.status!=="cancelled"&&s.session_date>=today;}).sort(function(a,b){return a.session_date.localeCompare(b.session_date);});
   ap(body,mk("div","font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px","Your Upcoming Sessions"));
   if(mine.length){
     mine.forEach(function(sg){
@@ -1943,17 +2019,28 @@ render();
 var STRIPE_RETURN=params.get("stripe");
 if(STRIPE_RETURN==="success")setTimeout(function(){toast("✅ Payment complete!",true);},400);
 else if(STRIPE_RETURN==="cancel")setTimeout(function(){toast("Checkout cancelled — nothing was charged.",false);},400);
+else if(STRIPE_RETURN==="connected")setTimeout(function(){toast("✅ Stripe connected",true);},400);
+var HASH=new URLSearchParams((window.location.hash||"").replace(/^#/,""));
 if(PBOOK_ID!==null){
   loadParentBook();
 } else if(SHARE_ID!==null){
   loadShareAthlete();
-} else if(!LOCATION_CODE){
-  S.screen="setup";render();
+} else if(HASH.get("error_description")){
+  window.history.replaceState({},"",window.location.pathname+window.location.search);
+  AUTHUI.err=HASH.get("error_description").replace(/\+/g," ");S.screen="setup";render();
+} else if(HASH.get("access_token")){
+  /* Arrived from a password-reset, invite, or email-confirmation link */
+  var _h={access_token:HASH.get("access_token"),refresh_token:HASH.get("refresh_token"),expires_in:HASH.get("expires_in"),expires_at:parseInt(HASH.get("expires_at"))||0};
+  var _type=HASH.get("type");
+  window.history.replaceState({},"",window.location.pathname+window.location.search);
+  saveSession(sessFrom(_h,null));
+  authReq("user",null,"GET").then(function(u){SESSION.user=u;saveSession(SESSION);
+    if(_type==="recovery"||_type==="invite"){S.screen="setpassword";render();}else enterApp();
+  }).catch(function(e){clearSession();AUTHUI.err="That link has expired — request a new one.";S.screen="setup";render();});
+} else if(SESSION){
+  enterApp();
 } else {
-  loadLocation().then(function(found){
-    if(!found){S.screen="setup";render();}
-    else{loadAthletes();}
-  }).catch(function(err){toast("Connection error: "+err.message,false);S.screen="setup";render();});
+  S.screen="setup";render();
 }
 </script>
 </body>

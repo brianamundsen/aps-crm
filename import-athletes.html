@@ -73,6 +73,24 @@ td{padding:6px 8px;border-bottom:1px solid #1a2535;white-space:nowrap;overflow:h
 var SB_URL = "https://nghfnuhssyknbjagldxh.supabase.co";
 var SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5naGZudWhzc3lrbmJqYWdsZHhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDc0ODYsImV4cCI6MjA5NjYyMzQ4Nn0.OR40jInOS9VxFtLTK9vHYyFhuJVGwnUoYC60zEJI0CQ";
 var HDRS = {"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":"application/json","Prefer":"return=representation"};
+/* Use the staff session from the main app — imports only work for locations you belong to. */
+var SESSION = null;
+try { SESSION = JSON.parse(localStorage.getItem("aps_session") || "null"); } catch (e) {}
+async function ensureFresh() {
+  if (!SESSION || !SESSION.refresh_token) throw new Error("Please sign in to the app first.");
+  if (SESSION.expires_at - 90 > Date.now() / 1000) return;
+  var r = await fetch(SB_URL + "/auth/v1/token?grant_type=refresh_token", { method: "POST", headers: { "apikey": SB_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: SESSION.refresh_token }) });
+  if (!r.ok) throw new Error("Your session expired — sign in to the app again.");
+  var d = await r.json();
+  SESSION.access_token = d.access_token; SESSION.refresh_token = d.refresh_token;
+  SESSION.expires_at = d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600);
+  localStorage.setItem("aps_session", JSON.stringify(SESSION));
+}
+async function authHeaders() { await ensureFresh(); HDRS.Authorization = "Bearer " + SESSION.access_token; return HDRS; }
+if (!SESSION) document.addEventListener("DOMContentLoaded", function () {
+  var st = document.getElementById("location-status");
+  if (st) st.innerHTML = '<div style="color:#f87171;font-size:12px;margin-top:6px">Sign in to the app first, then come back to this page. <a href="/" style="color:#60a5fa">Go to sign in →</a></div>';
+});
 
 var LOCATION = null;
 var CSV_ROWS = []; // array of objects keyed by header
@@ -142,10 +160,10 @@ document.getElementById("btn-find-location").onclick = async function() {
   var code = document.getElementById("location-code").value.trim().toUpperCase();
   if (!code) { document.getElementById("location-status").textContent = "Enter a location code."; return; }
   try {
-    var res = await fetch(SB_URL + "/rest/v1/aps_locations?code=eq." + encodeURIComponent(code) + "&select=*", {headers: HDRS});
+    var res = await fetch(SB_URL + "/rest/v1/aps_locations?code=eq." + encodeURIComponent(code) + "&select=id,name,code", {headers: await authHeaders()});
     var rows = await res.json();
     if (!rows.length) {
-      document.getElementById("location-status").innerHTML = '<div style="color:#f87171;font-size:12px;margin-top:6px">Location not found.</div>';
+      document.getElementById("location-status").innerHTML = '<div style="color:#f87171;font-size:12px;margin-top:6px">Location not found — or you are not on its staff.</div>';
       return;
     }
     LOCATION = rows[0];
@@ -303,7 +321,7 @@ document.getElementById("btn-import").onclick = async function() {
     try {
       var res = await fetch(SB_URL + "/rest/v1/aps_athletes", {
         method: "POST",
-        headers: HDRS,
+        headers: await authHeaders(),
         body: JSON.stringify({ location_id: LOCATION.id, info: JSON.stringify(records[i]) })
       });
       if (res.ok) success++; else failed++;
