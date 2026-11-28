@@ -11,21 +11,18 @@ const SB_HEADERS = {
 };
 
 exports.handler = async function(event) {
-  const code = (event.queryStringParameters?.location || "").toUpperCase().trim();
+  const code = (event.queryStringParameters?.location || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (!code) return { statusCode: 400, body: "location required" };
 
   try {
-    const [locRes, prodRes] = await Promise.all([
-      fetch(`${SB_URL}/rest/v1/aps_locations?code=eq.${code}&select=id,name,code,stripe_onboarded`, { headers: SB_HEADERS }),
-      fetch(`${SB_URL}/rest/v1/aps_products?select=id,name,description,price_cents&order=price_cents.asc`, { headers: SB_HEADERS })
-    ]);
-
+    const locRes = await fetch(`${SB_URL}/rest/v1/aps_locations?code=eq.${code}&select=id,name,code,stripe_onboarded`, { headers: SB_HEADERS });
     const locations = await locRes.json();
     const location = locations[0];
     if (!location) return { statusCode: 404, body: "Location not found" };
 
-    const allProducts = await prodRes.json();
-    const products = allProducts.filter(p => true);
+    // Only this location's programs
+    const prodRes = await fetch(`${SB_URL}/rest/v1/aps_products?location_id=eq.${location.id}&select=id,name,description,price_cents,billing_interval&order=price_cents.asc`, { headers: SB_HEADERS });
+    const products = await prodRes.json();
 
     return {
       statusCode: 200,
