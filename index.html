@@ -642,7 +642,7 @@ function buildHeader(){
       return a;
     }
     ap(toolsMenu,toolLink("📥 Import Athletes","import-athletes.html"),toolLink("📝 Signup Page","signup.html"));
-    if(canManage())ap(toolsMenu,toolLink("👥 Team",teamOpen),toolLink(LOCATION.stripe_onboarded?"💳 Stripe Dashboard":"💳 Connect Stripe",connectStripe));
+    if(canManage())ap(toolsMenu,toolLink("⚡ Automations",autoOpen),toolLink("👥 Team",teamOpen),toolLink(LOCATION.stripe_onboarded?"💳 Stripe Dashboard":"💳 Connect Stripe",connectStripe));
     ap(toolsMenu,toolLink("🚪 Sign Out",signOutAll));
     toolsBtn.onclick=function(e){
       e.stopPropagation();
@@ -681,7 +681,7 @@ function buildAdminFilterBar(){
 
 function buildNav(){
   var nav=div("background:#060c18;border-bottom:1px solid #1a2d50;display:flex;padding:0 12px;flex-shrink:0;overflow-x:auto");
-  var tabs=[["roster","🏃 Roster"],["score","🏆 APS Score"],["analytics","📊 Analytics"],["pipeline","🎯 Pipeline"],["classes","📅 Classes"]];
+  var tabs=[["roster","🏃 Roster"],["score","🏆 APS Score"],["analytics","📊 Analytics"],["pipeline","🎯 Pipeline"],["classes","📅 Classes"],["reports","📈 Reports"]];
   if(!ADMIN_READONLY)tabs.push(["add","➕ Add Athlete"]);
   tabs.forEach(function(item){
     var b=mk("button","","");b.className="tab-btn"+(S.tab===item[0]?" active":"");b.textContent=item[1];
@@ -826,7 +826,8 @@ function buildPipeline(){
   ap(tc,mk("div","font-size:26px;font-weight:900;color:#f87171;line-height:1",String(PIPE.taskCount)),mk("div","font-size:10px;color:#64748b;font-weight:700;letter-spacing:.07em;text-transform:uppercase;margin-top:4px","Tasks Due"));
   tc.onclick=function(){PIPE.tasksOpen=true;PIPE.taskList=null;render();loadOpenTasks();};
   sc.appendChild(tc);
-  if(!ADMIN_READONLY){var addB=mk("button","flex-shrink:0;background:#dc2626;color:#fff;border:none;border-radius:8px;padding:0 16px;font-weight:700;font-size:13px;cursor:pointer;align-self:stretch","+ Add");addB.onclick=pipeAddOpen;sc.appendChild(addB);}
+  if(!ADMIN_READONLY){var addB=mk("button","flex-shrink:0;background:#dc2626;color:#fff;border:none;border-radius:8px;padding:0 16px;font-weight:700;font-size:13px;cursor:pointer;align-self:stretch","+ Add");addB.onclick=pipeAddOpen;sc.appendChild(addB);
+    var gmB=mk("button","flex-shrink:0;background:#0d1829;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:0 14px;font-weight:700;font-size:13px;cursor:pointer;align-self:stretch;white-space:nowrap","📣 Message group");gmB.onclick=msgOpenGroup;sc.appendChild(gmB);}
   if(!ADMIN_MODE&&LOCATION.code){var slB=mk("button","flex-shrink:0;background:#0d1829;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:0 14px;font-weight:700;font-size:13px;cursor:pointer;align-self:stretch;white-space:nowrap","🔗 Signup Link");slB.onclick=copySignupLink;sc.appendChild(slB);}
   ap(wrap,sc);
 
@@ -1125,60 +1126,236 @@ async function cancelContactSignup(sid){
   try{await apiPatch("aps_signups","id=eq."+sid,{status:"cancelled"});toast("Cancelled",true);await loadPipeDetail(PIPE.detailId);}catch(e){toast("Could not cancel",false);}
 }
 /* ── EMAIL / TEXT (native app handoff) ── */
+var MSGCFG=null; /* {email:bool,sms:bool} — which channels the server can send */
+async function loadMsgCfg(){if(MSGCFG)return MSGCFG;try{var r=await fetch("/.netlify/functions/aps-send-message");MSGCFG=await r.json();}catch(e){MSGCFG={email:false,sms:false};}return MSGCFG;}
+var MERGE_HELP="Fill-ins: {{first_name}} {{athlete_name}} {{location_name}} {{booking_link}}";
+function msgDefaults(type){
+  var loc=LOCATION.name||"our facility";
+  return{subject:type==="email"?"Following up from {{location_name}}":"",body:"Hi {{first_name}}, this is "+loc+" — following up on {{athlete_name}}'s training with us. Any questions, just reply!"};
+}
 function msgOpen(contactId,type){
   var c=null;for(var i=0;i<PIPE.contacts.length;i++)if(PIPE.contacts[i].id===contactId)c=PIPE.contacts[i];
-  if(!c)return;
-  var first=c.first_name||pipeName(c).split(" ")[0]||"there";
-  var loc=LOCATION.name||"our facility";
-  MSG={
-    contactId:contactId,type:type,err:"",
-    subject:type==="email"?"Following up from "+loc:"",
-    body:"Hi "+first+", this is "+loc+" — following up on your training with us. Let me know if you have any questions!"
-  };
-  render();
+  if(!c)return;var d=msgDefaults(type);
+  MSG={contactId:contactId,group:null,type:type,err:"",result:null,busy:false,subject:d.subject,body:d.body,templates:null};
+  render();loadMsgCfg().then(render);msgLoadTemplates();
+}
+function msgOpenGroup(){
+  var d=msgDefaults("email");
+  MSG={contactId:null,group:PIPE.filter||"lead",type:"email",err:"",result:null,busy:false,subject:d.subject,body:d.body,templates:null};
+  render();loadMsgCfg().then(render);msgLoadTemplates();
+}
+async function msgLoadTemplates(){try{MSG.templates=await apiGet("aps_templates?location_id=eq."+LOCATION.id+"&select=*&order=name.asc");}catch(e){MSG.templates=[];}if(MSG)render();}
+async function msgSaveTemplate(){
+  var name=prompt("Name this template:");if(!name)return;
+  try{await apiPost("aps_templates",{location_id:LOCATION.id,name:name.trim(),channel:MSG.type==="email"?"email":"sms",subject:MSG.type==="email"?MSG.subject:null,body:MSG.body});toast("Template saved",true);msgLoadTemplates();}
+  catch(e){toast("Couldn't save: "+e.message,false);}
 }
 function msgClose(){MSG=null;render();}
+function msgContact(){if(!MSG||!MSG.contactId)return null;for(var i=0;i<PIPE.contacts.length;i++)if(PIPE.contacts[i].id===MSG.contactId)return PIPE.contacts[i];return null;}
 async function msgSend(){
-  var c=null;for(var i=0;i<PIPE.contacts.length;i++)if(PIPE.contacts[i].id===MSG.contactId)c=PIPE.contacts[i];
-  if(!c){MSG.err="Contact not found.";render();return;}
-  if(MSG.type==="email"&&!c.email){MSG.err="This contact has no email on file.";render();return;}
-  if(MSG.type==="text"&&!c.phone){MSG.err="This contact has no phone on file.";render();return;}
-  var url;
-  if(MSG.type==="email"){
-    url="mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent(MSG.subject||"")+"&body="+encodeURIComponent(MSG.body||"");
-  }else{
-    var digits=(c.phone||"").replace(/[^\d+]/g,"");
-    url="sms:"+digits+"?body="+encodeURIComponent(MSG.body||"");
-  }
-  var contactId=MSG.contactId;
+  var c=msgContact();
+  if(!MSG.group&&!c){MSG.err="Contact not found.";render();return;}
+  if(c&&MSG.type==="email"&&!c.email){MSG.err="This contact has no email on file.";render();return;}
+  if(c&&MSG.type==="text"&&!c.phone){MSG.err="This contact has no phone on file.";render();return;}
+  if(!MSG.body.trim()){MSG.err="Write a message first.";render();return;}
+  MSG.err="";MSG.busy=true;render();
   try{
-    await apiPost("aps_activities",{location_id:contactLoc(contactId),contact_id:contactId,type:MSG.type,body:(MSG.type==="email"?"Emailed: "+(MSG.subject||""):"Texted: "+(MSG.body||"").slice(0,80))});
-  }catch(e){/* non-fatal — still open the native app either way */}
-  MSG=null;render();
-  window.location.href=url;
-  if(PIPE.detailId===contactId)loadPipeDetail(contactId);
+    var body={locationId:LOCATION.id,channel:MSG.type==="email"?"email":"sms",subject:MSG.subject,body:MSG.body};
+    if(MSG.group)body.stage=MSG.group;else body.contactIds=[c.id];
+    var d=await fnCall("aps-send-message",body);
+    MSG.busy=false;MSG.result=d;
+    if(!MSG.group&&d.sent===1){var cid=c.id;MSG=null;toast(body.channel==="email"?"Email sent ✓":"Text sent ✓",true);render();if(PIPE.detailId===cid)loadPipeDetail(cid);return;}
+    render();
+  }catch(e){MSG.busy=false;MSG.err=e.message;render();}
+}
+/* Fallback when sending isn't set up yet: open the phone's own email/text app */
+async function msgOpenDevice(){
+  var c=msgContact();if(!c)return;
+  var fill=function(t){return String(t||"").replace(/\{\{\s*first_name\s*\}\}/g,c.first_name||"there").replace(/\{\{\s*location_name\s*\}\}/g,LOCATION.name||"").replace(/\{\{\s*athlete_name\s*\}\}/g,"your athlete").replace(/\{\{\s*booking_link\s*\}\}/g,c.share_token?window.location.origin+"/?book="+c.share_token:"");};
+  var url=MSG.type==="email"?"mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent(fill(MSG.subject))+"&body="+encodeURIComponent(fill(MSG.body)):"sms:"+(c.phone||"").replace(/[^\d+]/g,"")+"?body="+encodeURIComponent(fill(MSG.body));
+  try{await apiPost("aps_activities",{location_id:contactLoc(c.id),contact_id:c.id,type:MSG.type==="email"?"email":"text",body:(MSG.type==="email"?"Emailed (from device): "+fill(MSG.subject):"Texted (from device): "+fill(MSG.body).slice(0,80))});}catch(e){}
+  var cid=c.id;MSG=null;render();window.location.href=url;if(PIPE.detailId===cid)loadPipeDetail(cid);
 }
 function buildMsgModal(){
   var root=div("");
   var scrim=mk("div","position:fixed;inset:0;background:rgba(2,6,15,.7);z-index:870");scrim.onclick=msgClose;
-  var card=div("position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:440px;max-width:calc(100% - 24px);max-height:85vh;overflow-y:auto;background:#0b1527;border:1px solid #1a2d50;border-radius:14px;z-index:871");
+  var card=div("position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:calc(100% - 24px);max-height:88vh;overflow-y:auto;background:#0b1527;border:1px solid #1a2d50;border-radius:14px;z-index:871");
   var hd=div("background:#080f1e;border-bottom:1px solid #1a2d50;padding:15px 18px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0");
   var cl=mk("button","background:#1a2d50;color:#fff;border:none;width:28px;height:28px;border-radius:7px;font-size:17px;cursor:pointer","×");cl.onclick=msgClose;
-  ap(hd,mk("div","font-size:16px;font-weight:800;color:#f1f5f9",MSG.type==="email"?"✉️ Compose Email":"💬 Compose Text"),cl);ap(card,hd);
+  var c=msgContact();
+  var title=MSG.group?"📣 Message a Group":(MSG.type==="email"?"✉️ Email ":"💬 Text ")+(c?(c.first_name||pipeName(c)):"");
+  ap(hd,mk("div","font-size:16px;font-weight:800;color:#f1f5f9",title),cl);ap(card,hd);
   var bd=div("padding:16px 18px");
-  ap(bd,mk("div","color:#64748b;font-size:12px;margin-bottom:14px","Opens in your "+(MSG.type==="email"?"email app":"messaging app")+" to actually send — this just gets it ready and logs it on the contact."));
   var IS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:10px 12px;color:#f1f5f9;font-size:14px";
-  if(MSG.type==="email"){
-    var sf=div("margin-bottom:12px");ap(sf,lbl("Subject"));var sin=mk("input");sin.style.cssText=IS;sin.value=MSG.subject;sin.addEventListener("input",function(){MSG.subject=this.value;});ap(sf,sin);ap(bd,sf);
+  var ready=MSGCFG?(MSG.type==="email"?MSGCFG.email:MSGCFG.sms):null;
+
+  if(MSG.result&&MSG.group){
+    var r=MSG.result;
+    ap(bd,mk("div","font-size:15px;font-weight:800;color:#34d399;margin-bottom:8px","✓ Sent to "+r.sent+" "+(r.sent===1?"person":"people")));
+    if(r.skipped)ap(bd,mk("div","font-size:13px;color:#f59e0b;margin-bottom:4px",r.skipped+" skipped"));
+    if(r.failed)ap(bd,mk("div","font-size:13px;color:#f87171;margin-bottom:4px",r.failed+" failed"));
+    Object.keys(r.reasons||{}).forEach(function(k){ap(bd,mk("div","font-size:12px;color:#94a3b8;margin-left:10px","• "+k+": "+r.reasons[k]));});
+    var done=mk("button","margin-top:14px;background:#dc2626;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer","Done");done.onclick=msgClose;ap(bd,done);
+    ap(card,bd);root.appendChild(scrim);root.appendChild(card);return root;
   }
-  var bf=div("");ap(bf,lbl(MSG.type==="email"?"Message":"Text message"));var bin=mk("textarea");bin.style.cssText=IS+";resize:vertical;min-height:110px;font-family:inherit";bin.value=MSG.body;bin.addEventListener("input",function(){MSG.body=this.value;});ap(bf,bin);ap(bd,bf);
+  /* channel + audience */
+  var row=div("display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap");
+  [["email","✉️ Email"],["text","💬 Text"]].forEach(function(o){
+    var on=MSG.type===o[0];var b=mk("button","flex:1;min-width:100px;border-radius:8px;padding:8px;font-weight:700;font-size:13px;cursor:pointer;border:1px solid "+(on?"#dc2626":"#1a2d50")+";background:"+(on?"rgba(220,38,38,.15)":"transparent")+";color:"+(on?"#f87171":"#94a3b8"),o[1]);
+    b.onclick=function(){if(MSG.type===o[0])return;MSG.type=o[0];if(o[0]==="email"&&!MSG.subject)MSG.subject=msgDefaults("email").subject;render();};row.appendChild(b);
+  });
+  ap(bd,row);
+  if(MSG.group){
+    var gf=div("margin-bottom:12px");ap(gf,lbl("Send to everyone in"));
+    var gs=document.createElement("select");gs.style.cssText=IS;
+    STAGES.forEach(function(st){var n=PIPE.contacts.filter(function(x){return x.stage===st[0];}).length;var op=document.createElement("option");op.value=st[0];op.textContent=st[1]+" ("+n+")";if(MSG.group===st[0])op.selected=true;gs.appendChild(op);});
+    gs.onchange=function(){MSG.group=gs.value;render();};ap(gf,gs);ap(bd,gf);
+  }
+  /* templates */
+  var tpls=(MSG.templates||[]).filter(function(t){return t.channel===(MSG.type==="email"?"email":"sms");});
+  if(tpls.length){
+    var tf=div("margin-bottom:12px");ap(tf,lbl("Start from a template"));var ts=document.createElement("select");ts.style.cssText=IS;
+    var o0=document.createElement("option");o0.value="";o0.textContent="— choose —";ts.appendChild(o0);
+    tpls.forEach(function(t){var op=document.createElement("option");op.value=String(t.id);op.textContent=t.name;ts.appendChild(op);});
+    ts.onchange=function(){var t=tpls.filter(function(x){return String(x.id)===ts.value;})[0];if(t){MSG.subject=t.subject||MSG.subject;MSG.body=t.body;render();}};
+    ap(tf,ts);ap(bd,tf);
+  }
+  if(MSG.type==="email"){var sf=div("margin-bottom:12px");ap(sf,lbl("Subject"));var sin=mk("input");sin.style.cssText=IS;sin.value=MSG.subject;sin.addEventListener("input",function(){MSG.subject=this.value;});ap(sf,sin);ap(bd,sf);}
+  var bf=div("");ap(bf,lbl(MSG.type==="email"?"Message":"Text message"));var bin=mk("textarea");bin.style.cssText=IS+";resize:vertical;min-height:130px;font-family:inherit";bin.value=MSG.body;bin.addEventListener("input",function(){MSG.body=this.value;});ap(bf,bin);ap(bd,bf);
+  ap(bd,mk("div","font-size:11px;color:#64748b;margin-top:6px",MERGE_HELP));
+  if(ready===false)ap(bd,mk("div","font-size:12px;color:#f59e0b;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.3);border-radius:8px;padding:9px 11px;margin-top:12px",(MSG.type==="email"?"Email":"Text")+" sending from APS isn't connected yet."+(MSG.group?" Group messages will work once it is.":" You can still send it from your phone's own app.")));
   if(MSG.err)ap(bd,mk("div","color:#f87171;font-size:13px;margin-top:12px",MSG.err));
-  var foot=div("display:flex;gap:10px;justify-content:flex-end;margin-top:16px");
+  var foot=div("display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap");
+  var tplB=mk("button","margin-right:auto;background:transparent;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:10px 12px;font-weight:700;font-size:12px;cursor:pointer","💾 Save as template");tplB.onclick=msgSaveTemplate;
   var cancelB=mk("button","background:transparent;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer","Cancel");cancelB.onclick=msgClose;
-  var sendB=mk("button","background:#dc2626;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer",MSG.type==="email"?"Open in Email app":"Open in Messages");sendB.onclick=msgSend;
-  ap(foot,cancelB,sendB);ap(bd,foot);ap(card,bd);
+  ap(foot,tplB,cancelB);
+  if(ready===false&&!MSG.group){var devB=mk("button","background:#1a2d50;color:#f1f5f9;border:none;border-radius:8px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer",MSG.type==="email"?"Open in Email app":"Open in Messages");devB.onclick=msgOpenDevice;ap(foot,devB);}
+  else{var n=MSG.group?PIPE.contacts.filter(function(x){return x.stage===MSG.group;}).length:1;
+    var sendB=mk("button","background:#dc2626;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer;opacity:"+(MSG.busy||ready===null?".6":"1"),MSG.busy?"Sending…":(MSG.group?"Send to "+n:"Send"));
+    sendB.disabled=MSG.busy||ready===null||(MSG.group&&!n);sendB.onclick=msgSend;ap(foot,sendB);}
+  ap(bd,foot);ap(card,bd);
   root.appendChild(scrim);root.appendChild(card);return root;
 }
+
+/* ── AUTOMATIONS (owners) ── */
+var AUTO=null;
+async function autoOpen(){AUTO={list:null,err:"",open:null,busy:false,ran:null};render();await autoLoad();}
+async function autoLoad(){
+  try{await ensureFresh();var r=await fetch("/.netlify/functions/aps-automations-admin?locationId="+LOCATION.id,{headers:{"Authorization":"Bearer "+SESSION.access_token}});var d=await r.json();if(!r.ok)throw new Error(d.error||"HTTP "+r.status);AUTO.list=d.recipes;AUTO.email=d.email;AUTO.sms=d.sms;}
+  catch(e){AUTO.err=e.message;AUTO.list=[];}render();
+}
+async function autoSave(rc){
+  AUTO.busy=true;render();
+  try{await fnCall("aps-automations-admin",{locationId:LOCATION.id,action:"save",key:rc.key,enabled:rc.enabled,channel:rc.channel,delay_days:rc.delay_days,subject:rc.subject,body:rc.body,create_task:rc.create_task});toast("Saved",true);}
+  catch(e){toast(e.message,false);}
+  AUTO.busy=false;render();
+}
+async function autoRunNow(){
+  AUTO.busy=true;AUTO.ran=null;render();
+  try{AUTO.ran=await fnCall("aps-automations-admin",{locationId:LOCATION.id,action:"run"});PIPE.loaded=false;refreshTaskCount().then(render).catch(function(){});}
+  catch(e){toast(e.message,false);}
+  AUTO.busy=false;render();
+}
+function buildAutoModal(){
+  var root=div("");var scrim=div("position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:80");scrim.onclick=function(){AUTO=null;render();};
+  var card=div("position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(560px,95vw);max-height:90vh;overflow-y:auto;background:#0b1527;border:1px solid #1a2d50;border-radius:14px;padding:20px;z-index:81");
+  ap(card,mk("div","font-size:17px;font-weight:800;color:#f1f5f9;margin-bottom:4px","⚡ Automations — "+LOCATION.name),mk("div","font-size:12px;color:#64748b;margin-bottom:12px","APS checks every hour and handles these for you. Messages only go out 8am–8pm, and nobody gets the same one twice."));
+  if(AUTO.list&&(!AUTO.email||!AUTO.sms))ap(card,mk("div","font-size:12px;color:#f59e0b;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.3);border-radius:8px;padding:9px 11px;margin-bottom:12px","Not connected yet: "+[!AUTO.email?"email":"",!AUTO.sms?"texts":""].filter(Boolean).join(" and ")+". Tasks still get created; those messages are skipped until it's set up."));
+  if(AUTO.err)ap(card,mk("div","color:#f87171;font-size:13px;margin-bottom:10px",AUTO.err));
+  if(AUTO.list===null)ap(card,mk("div","color:#3b82f6;font-size:13px;padding:10px 0","Loading…"));
+  (AUTO.list||[]).forEach(function(rc){
+    var box=div("border:1px solid "+(rc.enabled?"#1d4ed8":"#1a2d50")+";border-radius:10px;padding:12px 14px;margin-bottom:10px;background:"+(rc.enabled?"rgba(29,78,216,.08)":"transparent"));
+    var top=div("display:flex;justify-content:space-between;align-items:flex-start;gap:10px");
+    var txt=div("flex:1");ap(txt,mk("div","font-size:14px;font-weight:800;color:#f1f5f9",rc.label),mk("div","font-size:12px;color:#94a3b8;margin-top:2px;line-height:1.4",rc.desc));
+    var tg=mk("button","flex-shrink:0;width:52px;height:28px;border-radius:99px;border:none;cursor:pointer;position:relative;background:"+(rc.enabled?"#22c55e":"#334155"));
+    ap(tg,div("position:absolute;top:3px;"+(rc.enabled?"right:3px":"left:3px")+";width:22px;height:22px;border-radius:99px;background:#fff"));
+    tg.onclick=function(){rc.enabled=!rc.enabled;autoSave(rc);};
+    ap(top,txt,tg);ap(box,top);
+    var more=mk("div","font-size:12px;color:#60a5fa;cursor:pointer;margin-top:8px;font-weight:700",AUTO.open===rc.key?"Hide settings ▴":"Settings ▾");more.onclick=function(){AUTO.open=AUTO.open===rc.key?null:rc.key;render();};ap(box,more);
+    if(AUTO.open===rc.key){
+      var IS="width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:9px 11px;color:#f1f5f9;font-size:13px;margin-bottom:10px;font-family:inherit";
+      var f=div("margin-top:10px");
+      if(!rc.staffOnly){
+        ap(f,lbl("Send by"));var cs=document.createElement("select");cs.style.cssText=IS;[["email","Email"],["sms","Text"],["both","Email + Text"],["none","Don't message — task only"]].forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];if(rc.channel===o[0])op.selected=true;cs.appendChild(op);});cs.onchange=function(){rc.channel=cs.value;render();};ap(f,cs);
+      }
+      if(rc.hasDelay){ap(f,lbl("After how many days"));var dn=mk("input",IS);dn.type="number";dn.min="1";dn.max="60";dn.value=rc.delay_days||"";dn.oninput=function(){rc.delay_days=parseInt(dn.value)||null;};ap(f,dn);}
+      if(rc.hasTaskDefault){var tl=mk("label","display:flex;align-items:center;gap:8px;font-size:13px;color:#e2e8f0;margin-bottom:10px;cursor:pointer");var cb=mk("input");cb.type="checkbox";cb.checked=rc.create_task;cb.onchange=function(){rc.create_task=cb.checked;};ap(tl,cb,document.createTextNode("Also create a follow-up task"));ap(f,tl);}
+      if(!rc.staffOnly&&rc.channel!=="none"){
+        if(rc.channel!=="sms"){ap(f,lbl("Email subject"));var si=mk("input",IS);si.value=rc.subject||"";si.oninput=function(){rc.subject=si.value;};ap(f,si);}
+        ap(f,lbl("Message"));var ta=mk("textarea",IS+"min-height:120px;resize:vertical");ta.value=rc.body||"";ta.oninput=function(){rc.body=ta.value;};ap(f,ta);
+        ap(f,mk("div","font-size:11px;color:#64748b;margin:-4px 0 10px",MERGE_HELP+(rc.key==="class_reminder"||rc.key==="no_show"?" {{class_title}}"+(rc.key==="class_reminder"?" {{class_time}}":""):"")));
+        var rs=mk("span","font-size:12px;color:#94a3b8;cursor:pointer;text-decoration:underline;margin-right:14px","Reset to default");rs.onclick=function(){rc.subject=rc.defaultSubject;rc.body=rc.defaultBody;render();};ap(f,rs);
+      }
+      var sv=mk("button","background:#dc2626;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-weight:700;font-size:13px;cursor:pointer",AUTO.busy?"Saving…":"Save");sv.disabled=AUTO.busy;sv.onclick=function(){autoSave(rc);};ap(f,sv);
+      ap(box,f);
+    }
+    card.appendChild(box);
+  });
+  var foot=div("display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap");
+  var run=mk("button","background:#1a2d50;color:#f1f5f9;border:none;border-radius:8px;padding:9px 14px;font-weight:700;font-size:12px;cursor:pointer",AUTO.busy?"Running…":"▶ Run now");run.disabled=AUTO.busy;run.onclick=autoRunNow;
+  var close=mk("button","background:transparent;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:9px 14px;font-weight:700;font-size:12px;cursor:pointer","Close");close.onclick=function(){AUTO=null;render();};
+  ap(foot,run,close);card.appendChild(foot);
+  if(AUTO.ran){var x=AUTO.ran;ap(card,mk("div","font-size:12px;color:#34d399;margin-top:10px","Ran just now — "+(x.sent||0)+" sent, "+(x.skipped||0)+" skipped, "+(x.tasks||0)+" tasks created"+(x.digest?", digest emailed to "+x.digest:"")+"."));}
+  root.appendChild(scrim);root.appendChild(card);return root;
+}
+
+/* ── REPORTS ── */
+var REP={days:30,data:null,loading:false,err:"",forLoc:null};
+async function repLoad(){
+  REP.loading=true;REP.err="";render();
+  try{REP.data=await apiPost("rpc/aps_report",{p_location:ADMIN_MODE?(S_LOC_FILTER||null):LOCATION.id,p_days:REP.days});REP.forLoc=LOCATION.id+":"+S_LOC_FILTER;}
+  catch(e){REP.err=e.message;}
+  REP.loading=false;render();
+}
+function money(c){return "$"+Math.round((c||0)/100).toLocaleString();}
+function pct(a,b){return b?Math.round(100*a/b)+"%":"—";}
+function buildReports(){
+  var w=div("flex:1;overflow-y:auto;padding:16px");
+  if(!REP.data&&!REP.loading&&!REP.err||REP.forLoc!==LOCATION.id+":"+S_LOC_FILTER&&!REP.loading){setTimeout(repLoad,0);}
+  var hd=div("display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:8px;flex-wrap:wrap");
+  ap(hd,mk("div","font-size:18px;font-weight:800;color:#f1f5f9","📈 Business Report"));
+  var rg=div("display:flex;gap:6px");
+  [[7,"7d"],[30,"30d"],[90,"90d"],[365,"1y"]].forEach(function(o){var on=REP.days===o[0];var b=mk("button","border-radius:7px;padding:6px 11px;font-weight:700;font-size:12px;cursor:pointer;border:1px solid "+(on?"#f87171":"#1a2d50")+";background:"+(on?"rgba(248,113,113,.12)":"transparent")+";color:"+(on?"#f87171":"#94a3b8"),o[1]);b.onclick=function(){REP.days=o[0];repLoad();};rg.appendChild(b);});
+  ap(hd,rg);w.appendChild(hd);
+  if(REP.err){ap(w,mk("div","color:#f87171;font-size:13px",REP.err));return w;}
+  if(!REP.data){ap(w,mk("div","color:#3b82f6;font-size:13px;padding:20px 0","Loading…"));return w;}
+  var d=REP.data,st=d.stages||{};
+  function tile(label,val,sub,color){var t=div("background:#0b1527;border:1px solid #1a2d50;border-radius:12px;padding:12px 14px;min-width:0");ap(t,mk("div","font-size:10px;color:#64748b;font-weight:800;letter-spacing:.06em;text-transform:uppercase",label),mk("div","font-size:24px;font-weight:800;color:"+(color||"#f1f5f9")+";margin-top:3px",String(val)));if(sub)ap(t,mk("div","font-size:11px;color:#94a3b8;margin-top:2px",sub));return t;}
+  var g=div("display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px");
+  ap(g,tile("Monthly recurring",money(d.mrr_cents),d.members_active+" active members","#34d399"),
+       tile("Collected",money(d.revenue_cents),"last "+d.days+" days"),
+       tile("New leads",d.leads_new,"last "+d.days+" days","#60a5fa"),
+       tile("At-risk members",d.members_at_risk,d.failed_payments+" failed payments",d.members_at_risk?"#f59e0b":"#f1f5f9"),
+       tile("Attendance",pct(d.attended,d.attended+d.no_show),d.no_show+" no-shows"+(d.unmarked?", "+d.unmarked+" unmarked":"")),
+       tile("Follow-ups",d.tasks_overdue,"overdue · "+d.tasks_today+" due today",d.tasks_overdue?"#f87171":"#f1f5f9"));
+  w.appendChild(g);
+  function section(title){var c=div("background:#0b1527;border:1px solid #1a2d50;border-radius:12px;padding:14px 16px;margin-bottom:14px");ap(c,mk("div","font-size:12px;font-weight:800;color:#f87171;letter-spacing:.08em;text-transform:uppercase;margin-bottom:10px",title));return c;}
+  function hbar(label,val,max,right,color){var r=div("margin-bottom:8px");var t=div("display:flex;justify-content:space-between;font-size:12px;color:#cbd5e1;margin-bottom:3px");ap(t,mk("span","",label),mk("span","color:#94a3b8",right));var tr=div("background:#13213d;border-radius:99px;height:8px;overflow:hidden");ap(tr,div("height:100%;border-radius:99px;width:"+(max?Math.max(2,100*val/max):0)+"%;background:"+(color||"#3b82f6")));ap(r,t,tr);return r;}
+  /* pipeline */
+  var pf=section("Pipeline right now");var order=[["lead","Leads","#60a5fa"],["trial","Trials","#fbbf24"],["active","Active","#34d399"],["inactive","Inactive","#94a3b8"],["lost","Lost","#fb7185"]];
+  var mx=Math.max.apply(null,order.map(function(o){return st[o[0]]||0;}).concat([1]));
+  order.forEach(function(o){ap(pf,hbar(o[1],st[o[0]]||0,mx,String(st[o[0]]||0),o[2]));});
+  ap(pf,mk("div","font-size:12px;color:#94a3b8;margin-top:6px","Last "+d.days+" days: "+d.to_trial+" started a trial · "+d.to_active+" became members · "+d.lost+" lost"));
+  w.appendChild(pf);
+  /* revenue by month */
+  var rv=section("Revenue — last 6 months");var rm=Math.max.apply(null,(d.revenue_by_month||[]).map(function(x){return x.cents;}).concat([1]));
+  var bars=div("display:flex;align-items:flex-end;gap:8px;height:130px;padding-top:16px");
+  (d.revenue_by_month||[]).forEach(function(x){var col=div("flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%");ap(col,mk("div","font-size:10px;color:#94a3b8;margin-bottom:3px",x.cents?money(x.cents):""),div("width:100%;max-width:44px;border-radius:5px 5px 0 0;background:#dc2626;height:"+Math.max(2,100*x.cents/rm)+"px"),mk("div","font-size:10px;color:#64748b;margin-top:4px",x.month));bars.appendChild(col);});
+  ap(rv,bars);w.appendChild(rv);
+  /* sources */
+  var sc=section("Where leads come from");var sm=Math.max.apply(null,(d.sources||[]).map(function(x){return x.leads;}).concat([1]));
+  if(!(d.sources||[]).length)ap(sc,mk("div","font-size:12px;color:#64748b","No leads yet."));
+  (d.sources||[]).forEach(function(x){ap(sc,hbar(x.source,x.leads,sm,x.leads+" leads · "+x.active+" members ("+pct(x.active,x.leads)+")","#a78bfa"));});
+  w.appendChild(sc);
+  /* classes */
+  var cc=section("Class fill — last "+d.days+" days");
+  if(!(d.classes||[]).length)ap(cc,mk("div","font-size:12px;color:#64748b","No past sessions in this range."));
+  (d.classes||[]).forEach(function(x){ap(cc,hbar(x.title,x.fill||0,100,(x.avg||0)+" / "+x.capacity+" avg · "+(x.fill||0)+"% full",(x.fill||0)>=85?"#f59e0b":"#22c55e"));});
+  w.appendChild(cc);
+  ap(w,mk("div","font-size:11px;color:#475569;text-align:center;margin:6px 0 20px",d.athletes+" athletes · "+d.messages_sent+" messages sent · "+d.messages_received+" replies in the last "+d.days+" days"));
+  return w;
+}
+
 function copySignupLink(){
   var url=window.location.origin+"/signup.html?location="+encodeURIComponent(LOCATION.code);
   function ok(){toast("Signup link copied!",true);}
@@ -1417,6 +1594,7 @@ function buildContent(){
   else if(S.tab==="analytics")c.appendChild(buildAnalytics());
   else if(S.tab==="pipeline")c.appendChild(buildPipeline());
   else if(S.tab==="classes")c.appendChild(buildClasses());
+  else if(S.tab==="reports")c.appendChild(buildReports());
   else if(!ADMIN_READONLY)c.appendChild(buildAdd());
   return c;
 }
@@ -1440,6 +1618,7 @@ function render(){
   if(PAY)app.appendChild(buildPayModal());
   if(MSG)app.appendChild(buildMsgModal());
   if(TEAM)app.appendChild(buildTeamModal());
+  if(AUTO)app.appendChild(buildAutoModal());
 }
 
 /* ── CAT SCORE ── */

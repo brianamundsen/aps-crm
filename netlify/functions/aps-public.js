@@ -50,6 +50,15 @@ exports.handler = async (event) => {
         if (!rows.length) return json(404, { error: "Report not found" });
         return json(200, { info: rows[0].info, locationName: await locationName(rows[0].location_id) });
       }
+      if (q.action === "unsubscribe") {
+        const c = await contactByToken(q.token);
+        if (c) {
+          await sb(`aps_contacts?id=eq.${c.id}`, { method: "PATCH", body: JSON.stringify({ email_opt_out: true }) });
+          await sb("aps_activities", { method: "POST", body: JSON.stringify({ location_id: c.location_id, contact_id: c.id, type: "note", body: "🚫 Unsubscribed from emails", created_by: "Parent" }) });
+        }
+        return { statusCode: 200, headers: { "Content-Type": "text/html" },
+          body: '<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;background:#060c18;color:#e2e8f0;text-align:center;padding:60px 20px"><h2>You\'re unsubscribed</h2><p style="color:#94a3b8">You won\'t get any more emails from us. You can still reply to the gym directly anytime.</p></body>' };
+      }
       if (q.action === "book") {
         const c = await contactByToken(q.token);
         if (!c) return json(404, { error: "This booking link isn't valid." });

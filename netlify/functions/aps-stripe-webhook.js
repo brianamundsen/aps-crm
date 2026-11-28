@@ -86,6 +86,11 @@ exports.handler = async function (event) {
         const invoice = stripeEvent.data.object;
         if (invoice.subscription) {
           await sbPatch("aps_memberships", `stripe_subscription_id=eq.${invoice.subscription}`, { status: "past_due" });
+          const md = (invoice.subscription_details && invoice.subscription_details.metadata) || {};
+          if (md.contactId && md.locationId) {
+            await sbPost("aps_payments", { location_id: parseInt(md.locationId), contact_id: parseInt(md.contactId), stripe_payment_intent: invoice.payment_intent || invoice.id, amount_cents: invoice.amount_due, status: "failed" });
+            await sbPost("aps_activities", { location_id: parseInt(md.locationId), contact_id: parseInt(md.contactId), type: "note", body: "💳 Membership payment failed", created_by: "Stripe" });
+          }
         }
         break;
       }

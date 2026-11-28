@@ -26,7 +26,7 @@ exports.handler = async (event) => {
 
   try {
     var body = JSON.parse(event.body || "{}");
-    var locationId = parseInt(body.locationId);
+    var locationId = parseInt(body.locationId, 10);
     var athleteName = (body.athleteName || "").trim();
     var email = (body.email || "").trim();
     var phone = (body.phone || "").trim();
@@ -81,6 +81,13 @@ exports.handler = async (event) => {
     }
 
     var rows = await insertRes.json();
+    // Fire the "New lead welcome" automation right away (no-op if the gym hasn't turned it on)
+    try {
+      var { runLocation } = require("../_shared/automations");
+      var locRes = await fetch(`${SB_URL}/rest/v1/aps_locations?id=eq.${locationId}&select=id,name,code,timezone`, { headers: SB_HEADERS });
+      var loc = (await locRes.json())[0];
+      if (loc) await runLocation(loc, { only: "lead_welcome", contactId: rows[0].id });
+    } catch (e) { console.error("lead welcome automation failed:", e.message); }
     return {
       statusCode: 200,
       body: JSON.stringify({ leadId: rows[0].id, existing: false })
