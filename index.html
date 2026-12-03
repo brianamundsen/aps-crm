@@ -54,7 +54,7 @@ var SHARE_ID=params.get("athlete")?parseInt(params.get("athlete")):null;
 var LOCATION={id:null,name:"",code:""};
 var ADMIN_MODE=false;
 var PBOOK_ID=params.get("book")?parseInt(params.get("book")):null;
-var PB={contact:null,locationName:"",classes:[],signups:[],loading:true,err:""};
+var PB={contact:null,loc:null,locationName:"",classes:[],signups:[],loading:true,err:""};
 var ADMIN_READONLY=false;
 var ADMIN_PASSWORD="Amundsen2026";
 var S_LOC_FILTER=null;
@@ -74,6 +74,37 @@ async function createLocation(name,code,password){
   LOCATION=rows[0];return LOCATION;
 }
 async function dbLoadAllLocations(){return await apiGet("aps_locations?select=*&order=id.asc");}
+
+/* ── BRANDING ── per-facility name, logo and color from aps_locations.
+   Empty fields fall back to the default APS look. ── */
+var BRAND={name:"",logo:"",color:""};
+function brandHex(c){return /^#[0-9a-fA-F]{6}$/.test(c||"")?c:"";}
+function brandMix(hex,t,to){var n=parseInt(hex.slice(1),16),r=n>>16,g=n>>8&255,b=n&255,x=to||0;
+  function m(v){return Math.round(v+(x-v)*t);}return "#"+((1<<24)+(m(r)<<16)+(m(g)<<8)+m(b)).toString(16).slice(1);}
+function brandLum(hex){var n=parseInt(hex.slice(1),16);function c(v){v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4);}return .2126*c(n>>16)+.7152*c(n>>8&255)+.0722*c(n&255);}
+/* text/accent version of the brand color that stays readable on the dark background */
+function brandAccent(){if(!BRAND.color)return "";var c=BRAND.color,i=0;while(brandLum(c)<.18&&i<10){c=brandMix(BRAND.color,(++i)*.1,255);}return c;}
+function brandLogoOk(u){return typeof u==="string"&&(/^https:\/\//i.test(u)||/^data:image\/(png|jpeg|webp|gif);base64,/i.test(u));}
+function setBrand(loc){
+  var nb={name:(loc&&loc.brand_name||"").trim(),logo:brandLogoOk(loc&&loc.brand_logo)?loc.brand_logo:"",color:brandHex(loc&&loc.brand_color)};
+  if(nb.name===BRAND.name&&nb.logo===BRAND.logo&&nb.color===BRAND.color)return;
+  BRAND=nb;
+  var st=document.getElementById("brandCss");
+  if(!st){st=document.createElement("style");st.id="brandCss";document.head.appendChild(st);}
+  if(!BRAND.color){st.textContent="";}
+  else{var c=BRAND.color,d=brandMix(c,.25,0),a=brandAccent();
+    st.textContent=".btn-p,.brand-bg{background:linear-gradient(135deg,"+c+","+d+")!important}.tab-btn.active{color:"+a+"!important;border-bottom-color:"+a+"!important}.si.sel{border-left-color:"+a+"!important}";}
+  document.title=(BRAND.name?BRAND.name+" — ":"")+"Athlete Tracker";
+}
+function brandTitle(){return (BRAND.name||"Athlete Performance Score").toUpperCase();}
+function brandIcon(emoji){
+  var c=BRAND.color||"#1d4ed8",d=BRAND.color?brandMix(BRAND.color,.25,0):"#1e40af";
+  var icon=div("width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:19px;flex-shrink:0;overflow:hidden;background:"+(BRAND.logo?"#fff":"linear-gradient(135deg,"+c+","+d+")"));
+  if(BRAND.logo){var im=document.createElement("img");im.src=BRAND.logo;im.alt="";im.style.cssText="width:100%;height:100%;object-fit:contain";
+    im.onerror=function(){icon.innerHTML="";icon.style.background="linear-gradient(135deg,"+c+","+d+")";icon.textContent=emoji||"⚡";};icon.appendChild(im);}
+  else icon.textContent=emoji||"⚡";
+  return icon;
+}
 
 /* Keep evaluations in date order (oldest → newest) so historical evals entered
    later slot into the right place, and the top-level fields always mirror the
@@ -760,8 +791,8 @@ function openQuickTest(ath){
 function buildShareView(){
   var wrap=div("height:100vh;display:flex;flex-direction:column;background:#000;overflow:hidden");
   var h=div("background:linear-gradient(135deg,#080f1e,#0a1535);border-bottom:1px solid #1e3a6b;padding:14px 20px;display:flex;align-items:center;gap:12px;flex-shrink:0");
-  var icon=div("width:38px;height:38px;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:19px");icon.textContent="⚡";
-  var titles=div("");ap(titles,mk("div","font-size:18px;font-weight:800;color:#f1f5f9","ATHLETE PERFORMANCE SCORE"),mk("div","font-size:10px;color:#f87171;letter-spacing:.08em;text-transform:uppercase;font-weight:600",LOCATION.name?LOCATION.name+" — Athlete Report":"Athlete Report"));
+  var icon=brandIcon("⚡");
+  var titles=div("");ap(titles,mk("div","font-size:18px;font-weight:800;color:#f1f5f9",brandTitle()),mk("div","font-size:10px;color:"+(brandAccent()||"#f87171")+";letter-spacing:.08em;text-transform:uppercase;font-weight:600",LOCATION.name?LOCATION.name+" — Athlete Report":"Athlete Report"));
   ap(h,icon,titles);wrap.appendChild(h);
 
   var body=div("flex:1;overflow-y:auto;padding:20px");
@@ -821,7 +852,7 @@ function buildShareView(){
     ap(spc,mk("p","font-size:10px;color:#64748b;text-align:center;margin-top:4px","Up = improving · gold ring = personal record"));
     body.appendChild(spc);
   }
-  ap(body,mk("p","text-align:center;color:#475569;font-size:11px;margin-top:24px","⚡ Powered by Athlete Performance Score"));
+  ap(body,mk("p","text-align:center;color:#475569;font-size:11px;margin-top:24px",(BRAND.name?"Powered by Athlete Performance Score":"⚡ Powered by Athlete Performance Score")));
   wrap.appendChild(body);return wrap;
 }
 
@@ -964,11 +995,13 @@ function buildSetPassword(){
 /* ── HEADER ── */
 function buildHeader(){
   var h=div("background:linear-gradient(135deg,#060c1a,#0a1535);border-bottom:1px solid #1e3a6b;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0");
-  var icon=div("width:38px;height:38px;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:19px");icon.textContent="⚡";
+  var icon=brandIcon("⚡");
   var titles=div("");
-  var subLabel=ADMIN_READONLY?"🔑 ADMIN — READ-ONLY — ALL LOCATIONS":(LOCATION.name||"Athlete Performance Score");
-  ap(titles,mk("div","font-size:17px;font-weight:800;color:#f1f5f9","ATHLETE PERFORMANCE SCORE"),
-            mk("div","font-size:10px;color:"+(ADMIN_READONLY?"#f59e0b":"#3b82f6")+";letter-spacing:.08em;text-transform:uppercase;font-weight:600",subLabel));
+  var subLabel=ADMIN_READONLY?"🔑 ADMIN — READ-ONLY — ALL LOCATIONS"
+    :BRAND.name?((LOCATION.name&&LOCATION.name!==BRAND.name)?LOCATION.name:"Athlete Tracker")
+    :(LOCATION.name||"Athlete Performance Score");
+  ap(titles,mk("div","font-size:17px;font-weight:800;color:#f1f5f9",brandTitle()),
+            mk("div","font-size:10px;color:"+(ADMIN_READONLY?"#f59e0b":(brandAccent()||"#3b82f6"))+";letter-spacing:.08em;text-transform:uppercase;font-weight:600",subLabel));
   var left=div("display:flex;align-items:center;gap:12px");ap(left,icon,titles);
   var right=div("display:flex;gap:8px;align-items:center");
   var syncBadge=mk("div","background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.3);border-radius:8px;padding:5px 12px;font-size:12px;color:#22c55e;font-weight:600","✓ Live");
@@ -979,7 +1012,7 @@ function buildHeader(){
   cnt.appendChild(sp);cnt.appendChild(document.createTextNode(" Athletes"));
   ap(right,syncBadge,cnt);
   if(!ADMIN_READONLY){
-    var addBtn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:8px;padding:8px 14px;color:#fff;font-size:13px;font-weight:700;cursor:pointer","+ Add Athlete");
+    var addBtn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:8px;padding:8px 14px;color:#fff;font-size:13px;font-weight:700;cursor:pointer","+ Add Athlete");addBtn.className="brand-bg";
     addBtn.onclick=function(){clearForm();goTab("add");};
     var switchBtn=mk("button","background:transparent;border:1px solid #1e3a6b;border-radius:8px;padding:8px 10px;color:#64748b;font-size:11px;font-weight:600;cursor:pointer","↩ Switch Location");
     switchBtn.onclick=function(){
@@ -1091,13 +1124,86 @@ function buildConversions(){
 }
 
 /* ── METRICS SETTINGS (location chooses its dashboard tests) ── */
+/* ── BRANDING SETTINGS ── name, logo and main color for this facility.
+   Shown in the app header, the parent report and the parent booking page. */
+function buildBrandingCard(){
+  var D={name:LOCATION.brand_name||"",logo:brandLogoOk(LOCATION.brand_logo)?LOCATION.brand_logo:"",color:brandHex(LOCATION.brand_color)};
+  var card=div("card");card.className="card";card.style.marginBottom="18px";card.appendChild(ctitle("Branding"));
+  ap(card,mk("p","color:#64748b;font-size:12px;margin-bottom:12px","Your name, logo and color on the app header, parent reports and the booking page. Leave blank for the standard look."));
+  var IS="width:100%;background:#080f1e;border:1px solid #1e3a6b;border-radius:8px;padding:9px 11px;color:#e2e8f0;outline:none;font-size:13px;font-family:inherit";
+  // live preview
+  var prev=div("border:1px solid #1e3a6b;border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:12px;margin-bottom:14px;background:linear-gradient(135deg,#060c1a,#0a1535)");
+  function drawPrev(){
+    var keep=BRAND;BRAND={name:D.name.trim(),logo:D.logo,color:brandHex(D.color)};
+    prev.innerHTML="";var t=div("");
+    ap(t,mk("div","font-size:16px;font-weight:800;color:#f1f5f9",brandTitle()),mk("div","font-size:10px;color:"+(brandAccent()||"#3b82f6")+";letter-spacing:.08em;text-transform:uppercase;font-weight:600","Athlete Report"));
+    var btn=mk("span","margin-left:auto;padding:7px 12px;border-radius:8px;color:#fff;font-size:12px;font-weight:700;background:"+(BRAND.color?"linear-gradient(135deg,"+BRAND.color+","+brandMix(BRAND.color,.25,0)+")":"linear-gradient(135deg,#1d4ed8,#1e40af)"),"Button");
+    ap(prev,brandIcon("⚡"),t,btn);BRAND=keep;
+  }
+  card.appendChild(prev);
+  // name
+  var ni=document.createElement("input");ni.type="text";ni.maxLength=60;ni.style.cssText=IS;ni.placeholder=LOCATION.name||"Facility name";ni.value=D.name;
+  ni.addEventListener("input",function(){D.name=this.value;drawPrev();});
+  ap(card,lbl("Display name"),ni);
+  // color
+  var cRow=div("display:flex;gap:8px;align-items:center;margin-top:12px");
+  var cp=document.createElement("input");cp.type="color";cp.value=D.color||"#1d4ed8";cp.style.cssText="width:46px;height:38px;border:1px solid #1e3a6b;border-radius:8px;background:#080f1e;padding:2px;cursor:pointer;flex-shrink:0";
+  var ct=document.createElement("input");ct.type="text";ct.maxLength=7;ct.style.cssText=IS+"max-width:120px;font-family:'Courier New',monospace";ct.placeholder="#1d4ed8";ct.value=D.color;
+  var cClear=mk("button","background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline","Use default");
+  cp.addEventListener("input",function(){D.color=this.value;ct.value=this.value;drawPrev();});
+  ct.addEventListener("input",function(){var v=this.value.trim();if(v&&v[0]!=="#")v="#"+v;D.color=v;if(brandHex(v))cp.value=v;drawPrev();});
+  cClear.onclick=function(){D.color="";ct.value="";cp.value="#1d4ed8";drawPrev();};
+  ap(cRow,cp,ct,cClear);
+  ap(card,mk("div","margin-top:12px",""),lbl("Main color"),cRow);
+  // logo
+  var fi=document.createElement("input");fi.type="file";fi.accept="image/png,image/jpeg,image/webp,image/gif";fi.style.cssText=IS+"padding:8px";
+  var lRow=div("display:flex;gap:10px;align-items:center;margin-top:6px");
+  var lUrl=document.createElement("input");lUrl.type="text";lUrl.style.cssText=IS;lUrl.placeholder="…or paste an https:// image link";
+  if(/^https:/i.test(D.logo))lUrl.value=D.logo;
+  var lClear=mk("button","background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;white-space:nowrap","Remove logo");
+  lClear.onclick=function(){D.logo="";lUrl.value="";fi.value="";drawPrev();};
+  lUrl.addEventListener("input",function(){var v=this.value.trim();D.logo=brandLogoOk(v)?v:"";drawPrev();});
+  fi.addEventListener("change",function(){
+    var f=this.files&&this.files[0];if(!f)return;
+    var rd=new FileReader();rd.onload=function(){
+      var im=new Image();im.onload=function(){
+        var M=256,sc=Math.min(1,M/Math.max(im.width,im.height)),cv=document.createElement("canvas");
+        cv.width=Math.max(1,Math.round(im.width*sc));cv.height=Math.max(1,Math.round(im.height*sc));
+        cv.getContext("2d").drawImage(im,0,0,cv.width,cv.height);
+        var url=cv.toDataURL("image/png");if(url.length>280000)url=cv.toDataURL("image/jpeg",.85);
+        if(url.length>280000){err.textContent="That image is too large even after shrinking — try a simpler logo.";err.style.display="block";return;}
+        D.logo=url;lUrl.value="";err.style.display="none";drawPrev();
+      };
+      im.onerror=function(){err.textContent="Couldn't read that image.";err.style.display="block";};
+      im.src=rd.result;
+    };rd.readAsDataURL(f);
+  });
+  ap(lRow,lUrl,lClear);
+  ap(card,mk("div","margin-top:12px",""),lbl("Logo (square works best)"),fi,lRow);
+  var err=mk("p","color:#f87171;font-size:12px;margin-top:10px;display:none","");
+  var btn=mk("button","margin-top:14px","✓ Save Branding");btn.className="btn-p";
+  btn.onclick=function(){
+    var color=D.color.trim();
+    if(color&&!brandHex(color)){err.textContent="Color must look like #1d4ed8.";err.style.display="block";return;}
+    var body={brand_name:D.name.trim()||null,brand_logo:D.logo||null,brand_color:color||null};
+    err.style.display="none";btn.disabled=true;btn.textContent="Saving...";
+    fetch(SB_URL+"/rest/v1/aps_locations?id=eq."+LOCATION.id,{method:"PATCH",headers:HDRS,body:JSON.stringify(body)})
+      .then(function(r){return r.text().then(function(t){if(!r.ok)throw new Error(/brand_/.test(t)&&/column/.test(t)?"the database needs the branding columns (run sql/add-location-branding.sql)":"HTTP "+r.status+" "+t);});})
+      .then(function(){LOCATION.brand_name=body.brand_name;LOCATION.brand_logo=body.brand_logo;LOCATION.brand_color=body.brand_color;toast("✓ Branding saved");render();})
+      .catch(function(e){btn.disabled=false;btn.textContent="✓ Save Branding";err.textContent="Save failed: "+e.message;err.style.display="block";});
+  };
+  ap(card,err,btn);
+  drawPrev();
+  return card;
+}
 function buildMetricsSettings(){
   var wrap=div("flex:1;overflow-y:auto;padding:20px;padding-bottom:80px;max-width:560px");
-  ap(wrap,mk("div","font-size:26px;font-weight:800;color:#f1f5f9;margin-bottom:4px","⚙ DASHBOARD METRICS"),
-    mk("p","color:#64748b;font-size:13px;margin-bottom:18px","Choose which tests "+(LOCATION.name||"your location")+" runs. Turned-off tests disappear from the entry form, athlete cards, charts and parent reports. Nothing is deleted — turn a test back on and its history comes back."));
+  ap(wrap,mk("div","font-size:26px;font-weight:800;color:#f1f5f9;margin-bottom:16px","⚙ SETTINGS"));
+  wrap.appendChild(buildBrandingCard());
   var cur=metricsFor(LOCATION.id);
   var sel={};TOGGLE_T.forEach(function(t){sel[t]=!cur||cur.indexOf(t)>=0;});
   var card=div("card");card.className="card";card.appendChild(ctitle("Tests"));
+  card.appendChild(mk("p","color:#64748b;font-size:12px;margin-bottom:8px","Choose which tests "+(LOCATION.name||"your location")+" runs. Turned-off tests disappear from the entry form, athlete cards, charts and parent reports. Nothing is deleted — turn a test back on and its history comes back."));
   var scoredNote=mk("p","font-size:11px;color:#94a3b8;margin-top:12px","");
   function refreshNote(){
     var on=APS_SCORE_TESTS.concat(["Chin up Hold"]).filter(function(t){return sel[t];}).length;
@@ -1475,7 +1581,7 @@ function buildStation(){
 function buildNav(){
   var nav=div("background:#060c18;border-bottom:1px solid #1a2d50;display:flex;padding:0 12px;flex-shrink:0;overflow-x:auto");
   var tabs=[["roster","🏃 Roster"],["score","🏆 APS Score"],["analytics","📊 Analytics"],["reports","📈 Reports"],["pipeline","🎯 Pipeline"],["classes","📅 Classes"]];
-  if(!ADMIN_READONLY){tabs.splice(1,0,["station","⏱ Station Mode"]);tabs.push(["add","➕ Add Athlete"]);tabs.push(["convert","🔁 Conversions"]);tabs.push(["metrics","⚙ Metrics"]);}
+  if(!ADMIN_READONLY){tabs.splice(1,0,["station","⏱ Station Mode"]);tabs.push(["add","➕ Add Athlete"]);tabs.push(["convert","🔁 Conversions"]);tabs.push(["metrics","⚙ Settings"]);}
   tabs.forEach(function(item){
     var b=mk("button","","");b.className="tab-btn"+(S.tab===item[0]?" active":"");b.textContent=item[1];
     b.onclick=(function(k){return function(){if(k==="add"&&S.tab!=="add")clearForm();if(k==="convert"&&FORM.age){CONV.gender=FORM.gender||"Boys";CONV.age=FORM.age;}goTab(k);};})(item[0]);nav.appendChild(b);
@@ -1602,6 +1708,7 @@ function buildAdminFilterBar(){
   return bar;
 }
 function render(){
+  setBrand(PBOOK_ID!==null?PB.loc:(ADMIN_MODE?null:LOCATION));
   var app=document.getElementById("app");app.innerHTML="";
   if(S.screen==="loading"){ap(app,mk("div","flex:1;display:flex;align-items:center;justify-content:center;color:#3b82f6;font-size:15px;font-weight:700;letter-spacing:.05em","⚡ Loading..."));return;}
   if(S.screen==="setup"){app.appendChild(buildSetup());return;}
@@ -1863,7 +1970,7 @@ function buildRoster(){
         var qt=(a.quickTests||[]).length;
         if(confirm("⚠ REMOVE ENTIRE ATHLETE?\n\nThis deletes "+a.name+" and ALL of their data — "+n+" evaluation"+(n===1?"":"s")+(qt?", "+qt+" quick test"+(qt===1?"":"s"):"")+", charts and parent link.\n\nTo delete just one evaluation, tap Cancel and use 🗑 Delete Eval instead.\n\nTap OK to remove the whole athlete."))deleteAthlete(a._dbid);
       };})(ath,evals.length);
-      var qtBtn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;color:#fff;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer","⚡ Quick Test");
+      var qtBtn=mk("button","background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;color:#fff;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer","⚡ Quick Test");qtBtn.className="brand-bg";
       qtBtn.onclick=(function(a){return function(){openQuickTest(a);};})(ath);
       ap(btnRow,qtBtn,newEvalBtn,editBtn,shareBtn);if(evals.length>1)ap(btnRow,delEvalBtn);ap(btnRow,delBtn);
     }
@@ -3089,7 +3196,7 @@ function loadShareAthlete(){
     S.athletes=[apsRow(r)];
     S.loading=false;S.screen="share";render();
     apiGet("aps_locations?id=eq."+r.location_id+"&select=*").then(function(locs){
-      if(locs.length){LOCATION.name=locs[0].name;LOC_METRICS[r.location_id]=locs[0].metrics||null;render();}
+      if(locs.length){var L=locs[0];LOCATION.name=L.name;LOCATION.brand_name=L.brand_name;LOCATION.brand_logo=L.brand_logo;LOCATION.brand_color=L.brand_color;LOC_METRICS[r.location_id]=L.metrics||null;render();}
     }).catch(function(){});
   }).catch(function(err){S.loading=false;S.screen="share";S.athletes=[];render();});
 }
@@ -3100,7 +3207,7 @@ async function loadParentBook(){
     var rows=await apiGet("aps_contacts?id=eq."+PBOOK_ID+"&select=*");
     if(!rows.length){PB.err="This booking link isn't valid.";PB.loading=false;render();return;}
     PB.contact=rows[0];render();
-    try{var locs=await apiGet("aps_locations?id=eq."+PB.contact.location_id+"&select=name");PB.locationName=(locs&&locs[0]&&locs[0].name)||"";}catch(e2){}
+    try{var locs=await apiGet("aps_locations?id=eq."+PB.contact.location_id+"&select=*");PB.loc=(locs&&locs[0])||null;PB.locationName=(PB.loc&&(PB.loc.brand_name||PB.loc.name))||"";}catch(e2){}
     await loadParentBookData();
   }catch(e){PB.err="Could not load this booking page.";PB.loading=false;render();}
 }
@@ -3127,8 +3234,8 @@ async function cancelParentSession(sid){
 function buildParentBookView(){
   var wrap=div("min-height:100vh;display:flex;flex-direction:column;background:#000");
   var h=div("background:linear-gradient(135deg,#060c1a,#0a1535);border-bottom:1px solid #3a1414;padding:14px 20px;display:flex;align-items:center;gap:12px;flex-shrink:0");
-  var icon=div("width:38px;height:38px;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:19px");icon.textContent="📅";
-  var titles=div("");ap(titles,mk("div","font-size:18px;font-weight:800;color:#f1f5f9","BOOK A SESSION"),mk("div","font-size:10px;color:#f87171;letter-spacing:.08em;text-transform:uppercase;font-weight:600",PB.locationName||"Athlete Performance Score"));
+  var icon=brandIcon("📅");
+  var titles=div("");ap(titles,mk("div","font-size:18px;font-weight:800;color:#f1f5f9","BOOK A SESSION"),mk("div","font-size:10px;color:"+(brandAccent()||"#f87171")+";letter-spacing:.08em;text-transform:uppercase;font-weight:600",PB.locationName||"Athlete Performance Score"));
   ap(h,icon,titles);wrap.appendChild(h);
   var body=div("flex:1;padding:20px;max-width:520px;margin:0 auto;width:100%;box-sizing:border-box");
   if(!PB.contact&&PB.loading){ap(body,mk("div","color:#3b82f6;text-align:center;padding-top:60px;font-size:14px;font-weight:700","⚡ Loading..."));wrap.appendChild(body);return wrap;}
