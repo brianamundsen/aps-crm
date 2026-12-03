@@ -1879,6 +1879,7 @@ function render(){
   if(BOOK)app.appendChild(buildBookModal());
   if(PAY)app.appendChild(buildPayModal());
   if(MSG)app.appendChild(buildMsgModal());
+  if(SHAREP)app.appendChild(buildShareParentModal());
 }
 
 /* ── CAT SCORE ── */
@@ -2103,13 +2104,8 @@ function buildRoster(){
     var sub=div("color:#64748b;font-size:12px;margin-top:2px");if(ath.program)ap(sub,mk("span","color:#f87171;font-weight:600;margin-right:8px",ath.program));sub.appendChild(document.createTextNode("Evaluated: "+(disp.date||"—")));
     if(evalIdx!==evals.length-1){sub.appendChild(mk("span","margin-left:8px;color:#f87171;font-weight:700;font-size:11px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.3);border-radius:99px;padding:1px 9px","Viewing past evaluation"));}
     var btnRow=div("display:flex;gap:8px;flex-wrap:wrap");
-    var shareBtn=mk("button","background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);color:#f87171;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer","🔗 Share");
-    shareBtn.onclick=(function(id){return function(){
-      if(!id){toast("Reload the roster and try again.",false);return;}
-      var url=window.location.origin+window.location.pathname+"?r="+id;
-      if(navigator.clipboard){navigator.clipboard.writeText(url).then(function(){toast("Link copied! Send to parent.");});}
-      else{prompt("Copy this athlete link:",url);}
-    };})(ath._shareToken);
+    var shareBtn=mk("button","background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);color:#f87171;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer","📤 Share with Parent");
+    shareBtn.onclick=(function(a){return function(){openShareParent(a,null);};})(ath);
     if(ADMIN_MODE||ADMIN_READONLY){
       // Corporate/admin view is read-only — visibility and export only, no edit/delete.
       ap(btnRow,shareBtn);
@@ -2890,7 +2886,9 @@ function buildPipeDrawer(){
     var sessBtns=div("display:flex;gap:8px;margin-top:8px;flex-wrap:wrap");
     var bookBtn=mk("button","background:#1a2d50;color:#f1f5f9;border:none;border-radius:8px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer","+ Book a session");bookBtn.onclick=(function(cid){return function(){bookOpenForContact(cid);};})(c.id);
     var copyBtn=mk("button","background:transparent;border:1px solid #1a2d50;color:#94a3b8;border-radius:8px;padding:9px 14px;font-weight:700;font-size:13px;cursor:pointer","🔗 Copy booking link");copyBtn.onclick=(function(tok){return function(){copyBookingLink(tok);};})(c.share_token);
-    ap(sessBtns,bookBtn,copyBtn);ap(sessSec,sessBtns);
+    var spBtn=mk("button","background:transparent;border:1px solid #1a2d50;color:#e2e8f0;border-radius:8px;padding:9px 14px;font-weight:800;font-size:13px;cursor:pointer","📤 Share with Parent");
+    spBtn.onclick=(function(ct){return function(){openShareParent(null,ct);};})(c);
+    ap(sessBtns,bookBtn,spBtn,copyBtn);ap(sessSec,sessBtns);
   }
   ap(body,sessSec);
   /* Follow-ups */
@@ -3143,6 +3141,81 @@ function copyBookingLink(token){
   }
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(ok).catch(fail);}
   else fail();
+}
+/* ── SHARE WITH PARENT ── one button on the athlete page and the Pipeline
+   contact. Each option opens the exact offer (signup link with that program
+   preselected), the parent report, or the family's booking page, with a
+   ready-to-send message: Text opens the phone's messaging app, Copy copies. */
+var SHAREP=null;
+function locById(id){if(LOCATION&&LOCATION.id===id)return LOCATION;for(var i=0;i<ME.locations.length;i++)if(ME.locations[i].id===id)return ME.locations[i];return LOCATION;}
+async function openShareParent(ath,contact){
+  var locId=(contact&&contact.location_id)||(ath&&ath._locationId)||LOCATION.id;
+  SHAREP={ath:ath||null,contact:contact||null,loc:locById(locId),products:[],loading:true,msg:{}};render();
+  try{
+    var jobs=[apiGet("aps_products?location_id=eq."+locId+"&select=id,name,price_cents,billing_interval&order=price_cents.asc")];
+    if(ath&&!contact)jobs.push(apiGet("aps_contacts?athlete_id=eq."+ath._dbid+"&select=*&order=id.asc&limit=1"));
+    var r=await Promise.all(jobs);
+    SHAREP.products=r[0]||[];
+    if(r[1]&&r[1][0])SHAREP.contact=r[1][0];
+    if(!SHAREP.ath&&SHAREP.contact&&SHAREP.contact.athlete_id){for(var i=0;i<S.athletes.length;i++)if(S.athletes[i]._dbid===SHAREP.contact.athlete_id)SHAREP.ath=S.athletes[i];}
+  }catch(e){toast("Couldn't load programs: "+e.message,false);}
+  if(SHAREP){SHAREP.loading=false;render();}
+}
+function shareClose(){SHAREP=null;render();}
+function shareOptions(){
+  var X=SHAREP,L=X.loc||{},fac=L.brand_name||L.name||"our facility",base=window.location.origin;
+  var athName=X.ath?String(X.ath.name||"").split(" ")[0]:(X.contact&&X.contact.athlete_id?"your athlete":"your athlete");
+  var hi="Hi"+(X.contact&&X.contact.first_name?" "+X.contact.first_name:"")+"! ";
+  function money(p){var d="$"+(p.price_cents/100).toFixed(2).replace(/\.00$/,"");return p.billing_interval&&p.billing_interval!=="once"?d+"/"+p.billing_interval:d;}
+  var out=[];
+  X.products.forEach(function(p){
+    var monthly=p.billing_interval&&p.billing_interval!=="once";
+    var url=base+"/signup.html?location="+encodeURIComponent(L.code||"")+"&program="+p.id;
+    out.push({key:"p"+p.id,icon:monthly?"⭐":"📋",title:(monthly?"Start ":"Book ")+p.name,sub:money(p)+(monthly?" · opens with this membership selected":" · opens with this selected, then they pick a time"),url:url,
+      text:hi+(monthly?"Here's the link to start "+athName+"'s "+p.name+" at "+fac+" ("+money(p)+"): ":"Here's the link to book "+athName+"'s "+p.name+" at "+fac+" ("+money(p)+"): ")+url});
+  });
+  if(X.ath&&X.ath._shareToken&&ensureEvaluations(X.ath).some(function(e){return e.date;})){
+    var ru=base+"/?r="+X.ath._shareToken;
+    out.push({key:"r",icon:"📊",title:"View Results",sub:"Their latest evaluation report",url:ru,text:hi+"Here are "+athName+"'s latest results from "+fac+": "+ru});
+  }
+  if(X.contact&&X.contact.share_token){
+    var bu=base+"/?b="+X.contact.share_token;
+    out.push({key:"b",icon:"📅",title:"Book Sessions",sub:"Their page to book, change or cancel sessions",url:bu,text:hi+"Use this link anytime to book or change "+athName+"'s sessions at "+fac+": "+bu});
+  }
+  return out;
+}
+function smsHref(phone,body){var n=(phone||"").replace(/[^\d+]/g,"");var sep=/iP(hone|ad|od)/.test(navigator.userAgent)?"&":"?";return "sms:"+n+sep+"body="+encodeURIComponent(body);}
+function shareLog(txt){var c=SHAREP&&SHAREP.contact;if(!c)return;apiPost("aps_activities",{location_id:c.location_id,contact_id:c.id,type:"text",body:txt.slice(0,200)}).catch(function(){});}
+function buildShareParentModal(){
+  var X=SHAREP,root=div("");
+  var scrim=mk("div","position:fixed;inset:0;background:rgba(2,6,15,.7);z-index:880");scrim.onclick=shareClose;
+  var card=div("position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:480px;max-width:calc(100% - 20px);max-height:88vh;overflow-y:auto;background:#0b1527;border:1px solid #1a2d50;border-radius:14px;z-index:881");
+  var hd=div("background:#080f1e;border-bottom:1px solid #1a2d50;padding:15px 18px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:1");
+  var cl=mk("button","background:#1a2d50;color:#fff;border:none;width:28px;height:28px;border-radius:7px;font-size:17px;cursor:pointer","×");cl.onclick=shareClose;
+  var who=X.contact?pipeName(X.contact):(X.ath?X.ath.name:"");
+  ap(hd,ap(div(""),mk("div","font-size:16px;font-weight:800;color:#f1f5f9","📤 Share with Parent"),mk("div","font-size:12px;color:#64748b;margin-top:2px",who+(X.contact&&X.contact.phone?" · "+X.contact.phone:""))),cl);ap(card,hd);
+  var bd=div("padding:14px 18px 18px");
+  if(X.loading){ap(bd,mk("div","color:#64748b;font-size:13px;padding:20px 0;text-align:center","Loading..."));ap(card,bd);ap(root,scrim,card);return root;}
+  if(!X.contact)ap(bd,mk("div","background:rgba(251,191,36,.1);border:1px solid #fbbf24;color:#fbbf24;border-radius:8px;padding:9px 12px;font-size:12px;margin-bottom:12px","No parent contact is linked to this athlete yet, so Text won't fill in a number. Link one from Pipeline (Edit contact → athlete) to send in one tap."));
+  var opts=shareOptions();
+  if(!opts.length)ap(bd,mk("div","color:#64748b;font-size:13px;padding:10px 0","Nothing to share yet — add programs for this facility first."));
+  opts.forEach(function(o){
+    var box=div("border:1px solid #1a2d50;border-radius:10px;padding:12px;margin-bottom:10px;background:#080f1e");
+    ap(box,ap(div("display:flex;gap:10px;align-items:flex-start"),mk("div","font-size:20px",o.icon),ap(div(""),mk("div","font-size:14px;font-weight:800;color:#f1f5f9",o.title),mk("div","font-size:11px;color:#64748b;margin-top:2px",o.sub))));
+    var ta=document.createElement("textarea");ta.value=X.msg[o.key]!=null?X.msg[o.key]:o.text;ta.rows=3;
+    ta.style.cssText="width:100%;margin-top:10px;background:#0b1527;border:1px solid #1a2d50;border-radius:8px;padding:9px 10px;color:#e2e8f0;font-size:13px;font-family:inherit;resize:vertical";
+    ta.addEventListener("input",function(){X.msg[o.key]=this.value;});
+    var row=div("display:flex;gap:8px;margin-top:8px");
+    var tx=mk("a","flex:1;text-align:center;text-decoration:none;padding:10px;border-radius:8px;font-weight:800;font-size:13px;color:#fff","💬 Text");tx.className="brand-bg";tx.style.background="linear-gradient(135deg,#1d4ed8,#1e40af)";
+    tx.href=smsHref(X.contact&&X.contact.phone,ta.value);
+    ta.addEventListener("input",function(){tx.href=smsHref(X.contact&&X.contact.phone,ta.value);});
+    tx.onclick=function(){shareLog("Sent link: "+o.title);};
+    var cp=mk("button","flex:1;background:transparent;border:1px solid #1e3a6b;color:#e2e8f0;border-radius:8px;padding:10px;font-weight:700;font-size:13px;cursor:pointer","Copy message");
+    cp.onclick=function(){var v=ta.value;function ok(){cp.textContent="✓ Copied";shareLog("Copied link: "+o.title);}
+      if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(ok,function(){prompt("Copy:",v);});else prompt("Copy:",v);};
+    ap(row,tx,cp);ap(box,ta,row);bd.appendChild(box);
+  });
+  ap(card,bd);ap(root,scrim,card);return root;
 }
 /* ── STRIPE CHECKOUT ── */
 function payOpenForContact(contactId){PAY={contactId:contactId,loading:true,err:"",products:null,starting:null};render();loadPayProducts();}

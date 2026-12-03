@@ -30,12 +30,13 @@ exports.handler = async (event) => {
     var athleteName = (body.athleteName || "").trim();
     var email = (body.email || "").trim();
     var phone = (body.phone || "").trim();
+    var parentName = (body.parentName || "").trim();
 
     if (!locationId || !athleteName) {
       return { statusCode: 400, body: JSON.stringify({ error: "locationId and athleteName are required" }) };
     }
 
-    var name = splitName(athleteName);
+    var name = splitName(parentName || athleteName);
 
     // Avoid duplicate leads: check if a lead already exists for this location + email/phone
     if (email || phone) {
@@ -71,7 +72,7 @@ exports.handler = async (event) => {
         phone: phone,
         relationship: "Parent",
         stage: "lead",
-        source: "Web"
+        source: "Web signup"
       })
     });
 

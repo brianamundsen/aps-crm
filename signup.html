@@ -5,41 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sign Up — Athlete Performance Score</title>
 <style>
+  :root{--b:#1d4ed8;--b2:#1e40af;--ba:#3b82f6}
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#060c18;color:#f1f5f9;min-height:100vh}
   .header{background:linear-gradient(135deg,#060c1a,#0a1535);border-bottom:1px solid #1e3a6b;padding:16px 20px;display:flex;align-items:center;gap:12px}
-  .icon{width:40px;height:40px;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px}
+  .icon{width:40px;height:40px;background:linear-gradient(135deg,var(--b),var(--b2));border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px}
   .header-text h1{font-size:18px;font-weight:800;color:#f1f5f9}
-  .header-text p{font-size:11px;color:#3b82f6;text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+  .header-text p{font-size:11px;color:var(--ba);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
   .container{max-width:480px;margin:0 auto;padding:24px 20px 80px}
   .location-name{font-size:24px;font-weight:800;color:#f1f5f9;margin-bottom:4px}
   .location-sub{font-size:13px;color:#64748b;margin-bottom:28px}
   .section{background:#0b1527;border:1px solid #1a2d50;border-radius:14px;padding:20px;margin-bottom:16px}
-  .section-title{font-size:13px;font-weight:700;color:#3b82f6;text-transform:uppercase;letter-spacing:.06em;margin-bottom:14px}
+  .section-title{font-size:13px;font-weight:700;color:var(--ba);text-transform:uppercase;letter-spacing:.06em;margin-bottom:14px}
   .program-card{background:#080f1e;border:2px solid #1a2d50;border-radius:10px;padding:14px;cursor:pointer;margin-bottom:10px;transition:border-color .15s}
-  .program-card:hover{border-color:#2563eb}
-  .program-card.selected{border-color:#2563eb;background:rgba(37,99,235,.08)}
+  .program-card:hover{border-color:var(--ba)}
+  .program-card.selected{border-color:var(--ba);background:rgba(127,127,127,.08)}
   .program-name{font-size:15px;font-weight:700;color:#f1f5f9;margin-bottom:4px}
   .program-desc{font-size:12px;color:#64748b;margin-bottom:8px}
-  .program-price{font-size:20px;font-weight:900;color:#3b82f6;font-family:'Courier New',monospace}
+  .program-price{font-size:20px;font-weight:900;color:var(--ba);font-family:'Courier New',monospace}
   label{display:block;font-size:12px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
   input,select{width:100%;background:#080f1e;border:1px solid #1a2d50;border-radius:8px;padding:11px 13px;color:#e2e8f0;font-size:14px;font-family:inherit;outline:none;margin-bottom:14px}
   input:focus,select:focus{border-color:#2563eb}
   .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .btn{width:100%;background:linear-gradient(135deg,#1d4ed8,#1e40af);border:none;border-radius:10px;padding:16px;color:#fff;font-size:16px;font-weight:800;cursor:pointer;margin-top:8px}
+  .btn{width:100%;background:linear-gradient(135deg,var(--b),var(--b2));border:none;border-radius:10px;padding:16px;color:#fff;font-size:16px;font-weight:800;cursor:pointer;margin-top:8px}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   .err{color:#f87171;font-size:13px;margin-top:8px;display:none}
   .loading{text-align:center;color:#64748b;padding:40px;font-size:14px}
   .stripe-note{font-size:11px;color:#475569;text-align:center;margin-top:12px}
   .no-programs{color:#64748b;font-size:14px;text-align:center;padding:20px}
+  .icon img{width:100%;height:100%;object-fit:contain;border-radius:10px;background:#fff}
+  .billing{font-size:12px;color:#94a3b8;margin-top:4px}
+  .notice{background:rgba(251,191,36,.1);border:1px solid #fbbf24;color:#fbbf24;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px}
+  .linkish{font-size:12px;color:var(--ba);cursor:pointer;text-decoration:underline;margin-top:4px;display:inline-block}
 </style>
 </head>
 <body>
 <div class="header">
-  <div class="icon">⚡</div>
+  <div class="icon" id="brand-icon">⚡</div>
   <div class="header-text">
-    <h1>Athlete Performance Score</h1>
-    <p>Performance Program Registration</p>
+    <h1 id="brand-name">Athlete Performance Score</h1>
+    <p>Registration</p>
   </div>
 </div>
 
@@ -47,17 +52,29 @@
   <div id="loading" class="loading">Loading...</div>
   <div id="content" style="display:none">
     <div class="location-name" id="loc-name"></div>
-    <div class="location-sub">Select a program and complete your registration</div>
+    <div class="location-sub" id="loc-sub">Select a program and complete your registration</div>
+    <div class="notice" id="cancel-note" style="display:none">Payment wasn't completed — nothing was charged. You can try again below.</div>
 
     <div class="section">
-      <div class="section-title">Select Program</div>
+      <div class="section-title" id="prog-title">Select Program</div>
       <div id="programs-list"></div>
+      <span class="linkish" id="show-all" style="display:none">See other programs</span>
     </div>
 
     <div class="section">
-      <div class="section-title">Athlete Information</div>
-      <label>Full Name *</label>
-      <input type="text" id="name" placeholder="First and Last Name">
+      <div class="section-title">Parent / Guardian</div>
+      <label>Your Name *</label>
+      <input type="text" id="parent-name" placeholder="First and Last Name" autocomplete="name">
+      <label>Mobile Phone *</label>
+      <input type="tel" id="phone" placeholder="555-555-5555" autocomplete="tel">
+      <label>Email *</label>
+      <input type="email" id="email" placeholder="you@email.com" autocomplete="email">
+    </div>
+
+    <div class="section">
+      <div class="section-title">Athlete</div>
+      <label>Athlete's Full Name *</label>
+      <input type="text" id="name" placeholder="First and Last Name" autocomplete="off">
       <label>Date of Birth *</label>
       <div class="row3" style="display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px;margin-bottom:14px">
         <select id="dob-month"></select>
@@ -69,10 +86,6 @@
         <option value="Boys">Male</option>
         <option value="Girls">Female</option>
       </select>
-      <label>Email</label>
-      <input type="email" id="email" placeholder="parent@email.com">
-      <label>Phone</label>
-      <input type="tel" id="phone" placeholder="555-555-5555">
     </div>
 
     <button class="btn" id="signup-btn" onclick="startCheckout()">Sign Up & Pay Securely</button>
@@ -82,8 +95,33 @@
 </div>
 
 <script>
-var LOCATION_CODE = (new URLSearchParams(window.location.search).get("location") || "").toUpperCase().trim();
+var Q = new URLSearchParams(window.location.search);
+var LOCATION_CODE = (Q.get("location") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+var WANT_PROGRAM = parseInt(Q.get("program"), 10) || null;   // ?program=ID opens that offer selected
 var selectedProgramId = null;
+var PRODUCTS = [];
+if (Q.get("cancelled")) document.addEventListener("DOMContentLoaded", function(){ document.getElementById("cancel-note").style.display = "block"; });
+function isMonthly(p) { return !!p.billing_interval && p.billing_interval !== "once"; }
+function priceLabel(p) { var d = "$" + (p.price_cents / 100).toFixed(2).replace(/\.00$/, ""); return isMonthly(p) ? d + " / " + p.billing_interval : d; }
+function billingLabel(p) { return isMonthly(p) ? "Billed every " + p.billing_interval + ", starting today. Cancel anytime with your coach." : "One-time payment. After paying you'll pick a time."; }
+function updateButton() {
+  var p = PRODUCTS.filter(function(x){ return x.id === selectedProgramId; })[0];
+  document.getElementById("signup-btn").textContent = !p ? "Sign Up & Pay Securely" : isMonthly(p) ? "Start Membership — " + priceLabel(p) : "Pay " + priceLabel(p) + " & Pick a Time";
+}
+function applyBrand(loc) {
+  var name = loc.brand_name || loc.name;
+  document.getElementById("brand-name").textContent = name;
+  document.title = "Sign Up — " + name;
+  if (/^#[0-9a-f]{6}$/i.test(loc.brand_color || "")) {
+    var c = loc.brand_color, n = parseInt(c.slice(1), 16), dk = function(v){ return Math.round(v * .75); };
+    var d = "#" + ((1 << 24) + (dk(n >> 16) << 16) + (dk(n >> 8 & 255) << 8) + dk(n & 255)).toString(16).slice(1);
+    var r = document.documentElement.style; r.setProperty("--b", c); r.setProperty("--b2", d); r.setProperty("--ba", c);
+  }
+  var logo = loc.brand_logo || "";
+  if (/^(https:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(logo)) {
+    var ic = document.getElementById("brand-icon"); ic.textContent = ""; var im = document.createElement("img"); im.src = logo; im.alt = ""; ic.appendChild(im);
+  }
+}
 var locationData = null;
 
 var MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -145,8 +183,11 @@ var capturedLeadId = null;
 function maybeCreateLead() {
   if (leadCreated) return; // only fire once per session
   var name = document.getElementById("name").value.trim();
+  var parentName = document.getElementById("parent-name").value.trim();
+  var phone = document.getElementById("phone").value.trim();
   var dob = getDobValue();
-  if (!name || !dob || !locationData) return;
+  // enough to follow up with: the parent's name + phone, or the athlete's name + DOB
+  if (!locationData || !((parentName && phone) || (name && dob))) return;
 
   leadCreated = true; // set immediately to avoid duplicate calls from rapid blur events
 
@@ -155,9 +196,10 @@ function maybeCreateLead() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       locationId: locationData.id,
-      athleteName: name,
+      athleteName: name || parentName,
+      parentName: parentName,
       email: document.getElementById("email").value.trim(),
-      phone: document.getElementById("phone").value.trim()
+      phone: phone
     })
   }).then(function(res) { return res.json(); })
     .then(function(data) {
@@ -178,26 +220,39 @@ async function loadPrograms() {
     if (!res.ok) throw new Error("Location not found");
     var data = await res.json();
     locationData = data.location;
-    document.getElementById("loc-name").textContent = data.location.name;
+    applyBrand(data.location);
+    document.getElementById("loc-name").textContent = data.location.brand_name || data.location.name;
+    PRODUCTS = data.products || [];
     var list = document.getElementById("programs-list");
-    if (!data.products.length) {
-      list.innerHTML = '<div class="no-programs">No programs available yet. Check back soon.</div>';
-    } else {
-      data.products.forEach(function(p) {
+    function draw(onlyId) {
+      list.innerHTML = "";
+      var shown = onlyId ? PRODUCTS.filter(function(p){ return p.id === onlyId; }) : PRODUCTS;
+      if (!shown.length) { list.innerHTML = '<div class="no-programs">No programs available yet. Check back soon.</div>'; return; }
+      shown.forEach(function(p) {
         var card = document.createElement("div");
-        card.className = "program-card";
-        card.dataset.id = p.id;
-        card.innerHTML = '<div class="program-name">' + p.name + '</div>' +
-          (p.description ? '<div class="program-desc">' + p.description + '</div>' : '') +
-          '<div class="program-price">$' + (p.price_cents / 100).toFixed(2) + '</div>';
+        card.className = "program-card" + (p.id === selectedProgramId ? " selected" : "");
+        var n = document.createElement("div"); n.className = "program-name"; n.textContent = p.name; card.appendChild(n);
+        if (p.description) { var ds = document.createElement("div"); ds.className = "program-desc"; ds.textContent = p.description; card.appendChild(ds); }
+        var pr = document.createElement("div"); pr.className = "program-price"; pr.textContent = priceLabel(p); card.appendChild(pr);
+        var bl = document.createElement("div"); bl.className = "billing"; bl.textContent = billingLabel(p); card.appendChild(bl);
         card.onclick = function() {
-          document.querySelectorAll(".program-card").forEach(function(c) { c.classList.remove("selected"); });
-          card.classList.add("selected");
           selectedProgramId = p.id;
+          document.querySelectorAll(".program-card").forEach(function(c){ c.classList.remove("selected"); });
+          card.classList.add("selected"); updateButton();
         };
         list.appendChild(card);
       });
     }
+    var wanted = WANT_PROGRAM && PRODUCTS.filter(function(p){ return p.id === WANT_PROGRAM; })[0];
+    if (wanted) {
+      selectedProgramId = wanted.id;
+      document.getElementById("prog-title").textContent = "Your Program";
+      document.getElementById("loc-sub").textContent = "Complete the form below to " + (isMonthly(wanted) ? "start your membership." : "book your spot.");
+      draw(wanted.id);
+      if (PRODUCTS.length > 1) { var sa = document.getElementById("show-all"); sa.style.display = "inline-block";
+        sa.onclick = function(){ sa.style.display = "none"; document.getElementById("prog-title").textContent = "Select Program"; draw(null); }; }
+    } else draw(null);
+    updateButton();
     document.getElementById("loading").style.display = "none";
     document.getElementById("content").style.display = "block";
   } catch(e) {
@@ -210,8 +265,13 @@ async function startCheckout() {
   err.style.display = "none";
   if (!selectedProgramId) { err.textContent = "Please select a program."; err.style.display = "block"; return; }
   var name = document.getElementById("name").value.trim();
+  var parentName = document.getElementById("parent-name").value.trim();
+  var phone = document.getElementById("phone").value.trim();
+  var email = document.getElementById("email").value.trim();
   var dob = getDobValue();
-  if (!name || !dob) { err.textContent = "Name and date of birth are required."; err.style.display = "block"; return; }
+  if (!parentName || !phone || !email) { err.textContent = "Please add your name, mobile phone and email."; err.style.display = "block"; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "That email doesn't look right."; err.style.display = "block"; return; }
+  if (!name || !dob) { err.textContent = "Please add the athlete's name and date of birth."; err.style.display = "block"; return; }
 
   var btn = document.getElementById("signup-btn");
   btn.disabled = true; btn.textContent = "Redirecting to payment...";
@@ -228,8 +288,9 @@ async function startCheckout() {
           name: name,
           dob: dob,
           gender: document.getElementById("gender").value,
-          email: document.getElementById("email").value.trim(),
-          phone: document.getElementById("phone").value.trim()
+          parentName: parentName,
+          email: email,
+          phone: phone
         }
       })
     });
@@ -240,12 +301,13 @@ async function startCheckout() {
     err.textContent = "Error: " + e.message;
     err.style.display = "block";
     btn.disabled = false;
-    btn.textContent = "Sign Up & Pay Securely";
+    updateButton();
   }
 }
 
 populateDobDropdowns();
 document.getElementById("name").onblur = maybeCreateLead;
+document.getElementById("phone").onblur = maybeCreateLead;
 if (LOCATION_CODE) { loadPrograms(); }
 else { document.getElementById("loading").textContent = "No location specified in URL."; }
 </script>

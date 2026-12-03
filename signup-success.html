@@ -3,29 +3,72 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Registration Complete — APS</title>
+<title>You're registered</title>
 <style>
+  :root{--b:#1d4ed8;--b2:#1e40af;--ba:#3b82f6}
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#060c18;color:#f1f5f9;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-  .card{background:#0b1527;border:1px solid #1a2d50;border-radius:20px;padding:40px 32px;max-width:400px;width:100%;text-align:center}
-  .check{font-size:64px;margin-bottom:16px}
-  h1{font-size:26px;font-weight:800;color:#f1f5f9;margin-bottom:8px}
-  p{font-size:14px;color:#64748b;line-height:1.6;margin-bottom:24px}
-  .detail{background:#080f1e;border:1px solid #1a2d50;border-radius:10px;padding:14px;margin-bottom:20px;font-size:13px;color:#94a3b8;text-align:left}
-  .detail strong{color:#f1f5f9;display:block;margin-bottom:4px}
-  .btn{display:inline-block;background:linear-gradient(135deg,#1d4ed8,#1e40af);border-radius:10px;padding:14px 28px;color:#fff;font-size:14px;font-weight:700;text-decoration:none}
+  .card{background:#0b1527;border:1px solid #1a2d50;border-radius:20px;padding:34px 26px;max-width:420px;width:100%;text-align:center}
+  .logo{width:64px;height:64px;border-radius:14px;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-size:34px;background:linear-gradient(135deg,var(--b),var(--b2));overflow:hidden}
+  .logo img{width:100%;height:100%;object-fit:contain;background:#fff}
+  .fac{font-size:12px;color:var(--ba);text-transform:uppercase;letter-spacing:.08em;font-weight:700;margin-bottom:10px}
+  h1{font-size:25px;font-weight:800;margin-bottom:8px}
+  p{font-size:14px;color:#94a3b8;line-height:1.55;margin-bottom:22px}
+  .btn{display:block;background:linear-gradient(135deg,var(--b),var(--b2));border:none;border-radius:12px;padding:16px;color:#fff;font-size:16px;font-weight:800;text-decoration:none;margin-bottom:14px}
+  .save{background:#080f1e;border:1px solid #1a2d50;border-radius:12px;padding:14px;text-align:left;font-size:13px;color:#94a3b8;line-height:1.5}
+  .save strong{color:#f1f5f9;display:block;margin-bottom:4px}
+  .copy{margin-top:10px;background:transparent;border:1px solid #1e3a6b;border-radius:8px;padding:9px 12px;color:#e2e8f0;font-size:13px;font-weight:700;cursor:pointer;width:100%}
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="check">✅</div>
-  <h1>You're Registered!</h1>
-  <p>Your payment was successful and your athlete profile has been created. Your coach will be in touch soon.</p>
-  <div class="detail">
-    <strong>What happens next:</strong>
-    Your coach has been notified and your athlete profile is ready. Show up for your first session and your coach will have everything they need.
+  <div class="logo" id="logo">✅</div>
+  <div class="fac" id="fac"></div>
+  <h1 id="title">You're registered!</h1>
+  <p id="msg">Your payment went through. A receipt is on its way to your email.</p>
+  <a class="btn" id="next" href="#" style="display:none">Pick a Time</a>
+  <div class="save" id="save" style="display:none">
+    <strong>Save this link</strong>
+    It's how you book, change or cancel sessions — no need to ask your coach for a new one.
+    <button class="copy" id="copy">Copy my link</button>
   </div>
-  <a class="btn" href="javascript:window.close()">Done</a>
 </div>
+<script>
+// Arrives here from Stripe after payment: ?b=<family booking code>&kind=evaluation|membership&program=<name>
+var Q = new URLSearchParams(location.search);
+var TOKEN = Q.get("b"), KIND = Q.get("kind"), PROGRAM = Q.get("program") || "";
+var SB_URL = "https://nghfnuhssyknbjagldxh.supabase.co";
+var SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5naGZudWhzc3lrbmJqYWdsZHhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDc0ODYsImV4cCI6MjA5NjYyMzQ4Nn0.OR40jInOS9VxFtLTK9vHYyFhuJVGwnUoYC60zEJI0CQ";   // public key: can only call the parent-link functions
+var bookUrl = TOKEN ? location.origin + "/?b=" + encodeURIComponent(TOKEN) : "";
+document.getElementById("title").textContent = KIND === "membership" ? "Welcome aboard!" : "You're registered!";
+document.getElementById("msg").textContent =
+  (PROGRAM ? PROGRAM + " is paid. " : "Your payment went through. ") +
+  (KIND === "membership" ? "Next, book your athlete's first session." : "Next, pick a time that works for you.") +
+  " A receipt is on its way to your email.";
+if (bookUrl) {
+  var n = document.getElementById("next");
+  n.href = bookUrl; n.textContent = KIND === "membership" ? "Book First Session" : "Pick a Time"; n.style.display = "block";
+  document.getElementById("save").style.display = "block";
+  document.getElementById("copy").onclick = function () {
+    var b = this;
+    function done() { b.textContent = "✓ Copied"; }
+    if (navigator.clipboard) navigator.clipboard.writeText(bookUrl).then(done, function () { prompt("Copy your link:", bookUrl); });
+    else prompt("Copy your link:", bookUrl);
+  };
+  fetch(SB_URL + "/rest/v1/rpc/aps_public_booking", { method: "POST",
+    headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_token: TOKEN }) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || !d.location) return;
+      var L = d.location;
+      document.getElementById("fac").textContent = L.brand_name || L.name || "";
+      if (/^#[0-9a-f]{6}$/i.test(L.brand_color || "")) { var r = document.documentElement.style; r.setProperty("--b", L.brand_color); r.setProperty("--b2", L.brand_color); r.setProperty("--ba", L.brand_color); }
+      if (/^(https:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(L.brand_logo || "")) {
+        var lg = document.getElementById("logo"); lg.textContent = ""; var im = document.createElement("img"); im.src = L.brand_logo; im.alt = ""; lg.appendChild(im);
+      }
+    }).catch(function () {});
+}
+</script>
 </body>
 </html>

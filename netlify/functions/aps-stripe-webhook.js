@@ -26,6 +26,20 @@ async function sbPatch(table, filter, body) {
   return r.json();
 }
 
+// Stripe can send the same event more than once (and both webhook URLs may
+// be registered), so each payment/subscription is only recorded once.
+// Returns true if this call recorded it.
+async function insertOnce(table, keyCol, keyVal, row) {
+  if (keyVal) {
+    const r = await fetch(`${SB_URL}/rest/v1/${table}?${keyCol}=eq.${encodeURIComponent(keyVal)}&select=id`, { headers: SB_HEADERS });
+    if (r.ok && (await r.json()).length) return false;
+  }
+  const ins = await fetch(`${SB_URL}/rest/v1/${table}`, { method: "POST", headers: SB_HEADERS, body: JSON.stringify(row) });
+  if (ins.status === 409) return false; // the unique index caught a duplicate at the same moment
+  if (!ins.ok) throw new Error("Supabase POST failed: " + (await ins.text()));
+  return true;
+}
+
 exports.handler = async function (event) {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Method Not Allowed" };
 
@@ -47,26 +61,33 @@ exports.handler = async function (event) {
         const session = stripeEvent.data.object;
         const md = session.metadata || {};
         if (!md.contactId) break; // not one of ours
+        const locationId = parseInt(md.locationId), contactId = parseInt(md.contactId);
+        const athleteId = parseInt(md.athleteId) || null;
+        const dollars = "$" + ((parseInt(md.priceCents) || session.amount_total || 0) / 100).toFixed(2);
 
+        let firstTime;
         if (session.mode === "subscription") {
-          await sbPost("aps_memberships", {
-            location_id: parseInt(md.locationId),
-            contact_id: parseInt(md.contactId),
-            plan_name: md.productName || "Membership",
-            status: "active",
-            price_cents: parseInt(md.priceCents) || null,
-            billing_interval: md.billingInterval || null,
-            stripe_subscription_id: session.subscription,
-            started_at: new Date().toISOString().slice(0, 10)
+          firstTime = await insertOnce("aps_memberships", "stripe_subscription_id", session.subscription, {
+            location_id: locationId, contact_id: contactId, athlete_id: athleteId,
+            plan_name: md.productName || "Membership", status: "active",
+            price_cents: parseInt(md.priceCents) || null, billing_interval: md.billingInterval || null,
+            stripe_subscription_id: session.subscription, started_at: new Date().toISOString().slice(0, 10)
           });
+          // a paying member is Active in the Pipeline
+          if (firstTime) await sbPatch("aps_contacts", `id=eq.${contactId}`, { stage: "active" }).catch(() => {});
         } else {
-          await sbPost("aps_payments", {
-            location_id: parseInt(md.locationId),
-            contact_id: parseInt(md.contactId),
+          firstTime = await insertOnce("aps_payments", "stripe_payment_intent", session.payment_intent, {
+            location_id: locationId, contact_id: contactId, athlete_id: athleteId,
             stripe_payment_intent: session.payment_intent,
-            amount_cents: parseInt(md.priceCents) || session.amount_total,
-            status: "succeeded"
+            amount_cents: parseInt(md.priceCents) || session.amount_total, status: "succeeded"
           });
+        }
+        if (firstTime) {
+          await sbPost("aps_activities", {
+            location_id: locationId, contact_id: contactId, type: "payment",
+            body: (session.mode === "subscription" ? "Started membership: " : "Paid: ") + (md.productName || "program") + " (" + dollars + ")",
+            created_by: md.source === "web-signup" ? "Web signup" : "Stripe"
+          }).catch(() => {});
         }
         break;
       }
