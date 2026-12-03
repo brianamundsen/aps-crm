@@ -492,16 +492,35 @@ function updateAthleteStatus(ath,newStatus){
   updated.status_history=history;
   updateAthlete(ath._dbid,updated);
 }
+/* Reports: when an athlete is linked to a Pipeline contact, the contact's
+   stage decides the funnel (so Reports and Pipeline agree). Otherwise the
+   Lead Status set on the athlete's page is used. */
+var REP={loc:"x",contacts:[],loading:false};
+var STAGE_TO_STATUS={trial:"Trial",active:"Member",inactive:"Lapsed",lost:"Lapsed"};
+function loadReportContacts(){
+  var key=ADMIN_MODE?"admin":String(LOCATION.id);
+  if(REP.loc===key||REP.loading)return;
+  REP.loading=true;
+  apiGet(ADMIN_MODE?"aps_contacts?select=id,athlete_id,stage,location_id":"aps_contacts?location_id=eq."+LOCATION.id+"&select=id,athlete_id,stage,location_id")
+    .then(function(r){REP.contacts=r||[];REP.loc=key;REP.loading=false;if(S.tab==="reports")render();})
+    .catch(function(){REP.loading=false;});
+}
+function linkedContact(a){for(var i=0;i<REP.contacts.length;i++)if(REP.contacts[i].athlete_id===a._dbid)return REP.contacts[i];return null;}
+function effStatus(a){
+  ensureStatus(a);var c=linkedContact(a);
+  if(c){if(STAGE_TO_STATUS[c.stage])return STAGE_TO_STATUS[c.stage];return ensureEvaluations(a).some(function(e){return e.date;})?"Evaluated":"Lead";}
+  return a.status;
+}
 function computeLocationStats(athletes){
   var total=athletes.length;
   var byStatus={};STATUSES.forEach(function(s){byStatus[s]=0;});
   var reEval=0,stale=0;
   athletes.forEach(function(a){
-    ensureStatus(a);
-    byStatus[a.status]=(byStatus[a.status]||0)+1;
+    var st=effStatus(a);
+    byStatus[st]=(byStatus[st]||0)+1;
     if(ensureEvaluations(a).length>=2)reEval++;
     var days=daysSince(lastActivityDate(a));
-    if((a.status==="Lead"||a.status==="Evaluated")&&days!==null&&days>=60)stale++;
+    if((st==="Lead"||st==="Evaluated")&&days!==null&&days>=60)stale++;
   });
   var convRate=total?Math.round((byStatus.Member||0)/total*100):0;
   var reEvalRate=total?Math.round(reEval/total*100):0;
@@ -619,7 +638,7 @@ function startEditEvaluation(ath,evalIdx){
 }
 
 /* ── RESULT CARDS (shared by athlete detail + parent share view) ── */
-function resultCard(t,ath,disp,ag){var val=disp.results[t],r=getRat(ath.gender,t,ag,val),n=getNrm(ath.gender,t,ag,val),s=getS(ath.gender,t,ag);var card=div("background:#080f1e;border-radius:10px;padding:12px 13px;border:1px solid "+(r?RC[r]+"55":"#1a2d50"));var top=div("display:flex;justify-content:space-between;align-items:center;margin-bottom:5px");ap(top,mk("div","font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em",t),badge(r));var vrow=div("display:flex;align-items:baseline;gap:4px");ap(vrow,mk("span","font-family:'Courier New',monospace;font-size:23px;font-weight:700;color:"+(r?RC[r]:"#475569"),fmtVal(t,val)||"—"));if(val&&t!=="Broad Jump")ap(vrow,mk("span","font-size:11px;color:#64748b",UNITS[t]));ap(card,top,vrow);if(t==="10 Fly"&&disp.flyTime)ap(card,mk("div","font-size:10px;color:#64748b;margin-top:2px",flyDetail(disp)));if(n!==null){var sh=div("display:flex;justify-content:space-between;margin-top:5px;margin-bottom:2px");ap(sh,mk("span","font-size:10px;color:#64748b","Score"),mk("span","font-size:10px;font-weight:700;font-family:'Courier New',monospace;color:"+(RC[r]||"#64748b"),n+"/100"));var pw=div("prog-wrap");pw.className="prog-wrap";var pb=div("prog");pb.className="prog";pb.style.cssText="width:"+Math.min(n,100)+"%;background:"+(RC[r]||"#243d73");pw.appendChild(pb);ap(card,sh,pw);}if(s)ap(card,mk("p","margin-top:5px;font-size:10px;color:#475569",s.d==="L"?"Ex ≤"+s.ex+" · Gd ≤"+s.go:"Ex ≥"+fmtVal(t,s.ex)+" · Gd ≥"+fmtVal(t,s.go)));return card;}
+function resultCard(t,ath,disp,ag){var val=disp.results[t],r=getRat(ath.gender,t,ag,val),n=getNrm(ath.gender,t,ag,val),s=getS(ath.gender,t,ag);var card=div("background:#080f1e;border-radius:10px;padding:12px 13px;border:1px solid "+(r?RC[r]+"55":"#1a2d50"));var top=div("display:flex;justify-content:space-between;align-items:center;margin-bottom:5px");ap(top,mk("div","font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em",t),badge(r));var vrow=div("display:flex;align-items:baseline;gap:4px");ap(vrow,mk("span","font-family:'Courier New',monospace;font-size:23px;font-weight:700;color:"+(r?RC[r]:"#475569"),fmtVal(t,val)||"—"));if(val&&t!=="Broad Jump")ap(vrow,mk("span","font-size:11px;color:#64748b",UNITS[t]));ap(card,top,vrow);if(t==="10 Fly"&&disp.flyTime)ap(card,mk("div","font-size:10px;color:#64748b;margin-top:2px",flyDetail(disp)));if(n!==null){var sh=div("display:flex;justify-content:space-between;margin-top:5px;margin-bottom:2px");ap(sh,mk("span","font-size:10px;color:#64748b","Score"),mk("span","font-size:10px;font-weight:700;font-family:'Courier New',monospace;color:"+(RC[r]||"#64748b"),(n>100?"100★":n)+"/100"));var pw=div("prog-wrap");pw.className="prog-wrap";var pb=div("prog");pb.className="prog";pb.style.cssText="width:"+Math.min(n,100)+"%;background:"+(RC[r]||"#243d73");pw.appendChild(pb);ap(card,sh,pw);}if(s)ap(card,mk("p","margin-top:5px;font-size:10px;color:#475569",s.d==="L"?"Ex ≤"+s.ex+" · Gd ≤"+s.go:"Ex ≥"+fmtVal(t,s.ex)+" · Gd ≥"+fmtVal(t,s.go)));return card;}
 function extraCard(t,ath,disp){var val=disp.results[t];var card=div("background:#080f1e;border-radius:10px;padding:12px 13px;border:1px solid #1a2d50");if(t==="Chin up Hold"){var unit=disp.chinUpUnit||ath.chinUpUnit||"sec";var r=getChinUpRat(ath.gender,val,unit);card.style.borderColor=r?RC[r]+"55":"#1a2d50";var top=div("display:flex;justify-content:space-between;align-items:center;margin-bottom:5px");ap(top,mk("div","font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em","Chin ups"),badge(r));var vrow=div("display:flex;align-items:baseline;gap:4px");ap(vrow,mk("span","font-family:'Courier New',monospace;font-size:23px;font-weight:700;color:"+(r?RC[r]:"#64748b"),val),mk("span","font-size:11px;color:#64748b",unit));ap(card,top,vrow);if(r){var sh=div("display:flex;justify-content:space-between;margin-top:5px");ap(sh,mk("span","font-size:10px;color:#64748b",unit==="sec"?"Any time = Below Avg":"Ex ≥16 (Boys) / ≥8 (Girls)"));card.appendChild(sh);}}else{var vrow=div("display:flex;align-items:baseline;gap:4px");ap(vrow,mk("span","font-family:'Courier New',monospace;font-size:23px;font-weight:700;color:#64748b",val),mk("span","font-size:11px;color:#64748b",UNITS[t]+(MB_T.indexOf(t)>=0&&disp.mbLb?" · "+disp.mbLb+" lb ball":"")));ap(card,mk("div","font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;margin-bottom:5px",dispName(t)),vrow);}return card;}
 
 /* ── SHARE VIEW (read-only, single athlete, for parents) ── */
@@ -1758,6 +1777,7 @@ else if(!ADMIN_READONLY)c.appendChild(buildAdd());
   }
 
   var scopeAthletes=filteredAthletes();
+  loadReportContacts();
   var stats=computeLocationStats(scopeAthletes);
   var sc=div("card");sc.className="card";sc.style.marginTop="16px";
   sc.appendChild(ctitle(ADMIN_MODE?(S_LOC_FILTER===null?"All Locations — Funnel":"Filtered Location — Funnel"):"Funnel"));
@@ -1766,7 +1786,16 @@ else if(!ADMIN_READONLY)c.appendChild(buildAdd());
   sc.appendChild(funnelRow);
   var metricsRow=div("display:flex;gap:10px;flex-wrap:wrap");
   ap(metricsRow,scard("Conversion Rate",stats.convRate+"%",null),scard("Re-Eval Rate",stats.reEvalRate+"%",null),scard("Stale (60+ days)",stats.stale,null));
-  sc.appendChild(metricsRow);wrap.appendChild(sc);
+  sc.appendChild(metricsRow);
+  var linked=scopeAthletes.filter(function(a){return !!linkedContact(a);}).length;
+  var unlinked=REP.contacts.filter(function(c){return !c.athlete_id;}).length;
+  ap(sc,mk("div","font-size:11px;color:#64748b;line-height:1.6;margin-top:12px;border-top:1px solid #1a2d50;padding-top:10px",
+    "How these are counted: every athlete on the roster is counted once. "+
+    "If the athlete is linked to a Pipeline contact ("+linked+" of "+scopeAthletes.length+" are), the contact's stage decides: Trial → Trial, Active → Member, Inactive or Lost → Lapsed, Lead → Evaluated once tested. "+
+    "Otherwise the Lead Status on the athlete's page is used. "+
+    "Conversion rate = Members ÷ all athletes. Re-eval rate = athletes with 2+ evaluations ÷ all athletes. Stale = Lead or Evaluated with no activity for 60+ days."+
+    (unlinked?" "+unlinked+" Pipeline contact"+(unlinked===1?" isn't":"s aren't")+" linked to an athlete, so "+(unlinked===1?"it isn't":"they aren't")+" counted here — link them from the contact's Edit screen.":"")));
+  wrap.appendChild(sc);
 
   var impStats=computeImprovementStats(scopeAthletes);
   var ic=div("card");ic.className="card";ic.style.marginTop="16px";

@@ -11,21 +11,23 @@ const SB_HEADERS = {
 };
 
 exports.handler = async function(event) {
-  const code = (event.queryStringParameters?.location || "").toUpperCase().trim();
+  const code = (event.queryStringParameters?.location || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (!code) return { statusCode: 400, body: "location required" };
 
   try {
-    const [locRes, prodRes] = await Promise.all([
-      fetch(`${SB_URL}/rest/v1/aps_locations?code=eq.${code}&select=id,name,code,stripe_onboarded`, { headers: SB_HEADERS }),
-      fetch(`${SB_URL}/rest/v1/aps_products?select=id,name,description,price_cents&order=price_cents.asc`, { headers: SB_HEADERS })
-    ]);
-
+    const locRes = await fetch(`${SB_URL}/rest/v1/aps_locations?code=eq.${code}&select=id,name,code,stripe_onboarded,brand_name,brand_logo,brand_color`, { headers: SB_HEADERS });
+    if (!locRes.ok) {
+      // 401/403 here almost always means SUPABASE_SERVICE_KEY in Netlify is not the service_role key
+      console.error("aps-get-programs: location lookup failed", locRes.status, await locRes.text());
+      return { statusCode: 500, body: "Server is not configured correctly (database key)." };
+    }
     const locations = await locRes.json();
     const location = locations[0];
     if (!location) return { statusCode: 404, body: "Location not found" };
 
-    const allProducts = await prodRes.json();
-    const products = allProducts.filter(p => true);
+    // only this facility's programs
+    const prodRes = await fetch(`${SB_URL}/rest/v1/aps_products?location_id=eq.${location.id}&select=id,name,description,price_cents,billing_interval&order=price_cents.asc`, { headers: SB_HEADERS });
+    const products = prodRes.ok ? await prodRes.json() : [];
 
     return {
       statusCode: 200,
