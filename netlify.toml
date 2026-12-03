@@ -1,4 +1,1 @@
-[[redirects]]
-  from = "/"
-  to = "/aps-multi.html"
-  status = 200
+# The app is index.html (served at /). Server functions live in netlify/functions.

@@ -1,8 +1,11 @@
 // aps-connect-onboard.js
 // Creates a Stripe Connect Express account and returns onboarding URL
 // POST { locationCode, locationName, email }
+// Header: Authorization: Bearer <token> — caller must own this facility, so
+// nobody else can attach their own payout account to it.
 
 const Stripe = require("stripe");
+const { getCaller, roleAt } = require("../lib/aps-auth");
 
 const SB_URL = process.env.SUPABASE_URL;
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -19,8 +22,17 @@ exports.handler = async function(event) {
   let body;
   try { body = JSON.parse(event.body); } catch { return { statusCode: 400, body: "Invalid JSON" }; }
 
-  const { locationCode, locationName, email } = body;
-  if (!locationCode || !locationName) return { statusCode: 400, body: "locationCode and locationName required" };
+  const { locationName, email } = body;
+  const locationCode = String(body.locationCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!locationCode || !locationName) return { statusCode: 400, body: JSON.stringify({ error: "locationCode and locationName required" }) };
+
+  const caller = await getCaller(event);
+  if (!caller) return { statusCode: 401, body: JSON.stringify({ error: "Please sign in first." }) };
+  const locRes = await fetch(`${SB_URL}/rest/v1/aps_locations?code=eq.${locationCode}&select=id,stripe_account_id`, { headers: SB_HEADERS });
+  const locRows = locRes.ok ? await locRes.json() : [];
+  if (!locRows.length) return { statusCode: 404, body: JSON.stringify({ error: "Facility not found" }) };
+  const role = await roleAt(caller.id, locRows[0].id);
+  if (role !== "owner" && role !== "admin") return { statusCode: 403, body: JSON.stringify({ error: "Only the facility owner can connect Stripe." }) };
 
   const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 

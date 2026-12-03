@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Connect Stripe - Test Location</title>
+<title>Connect Stripe</title>
 <style>
   body { font-family: -apple-system, sans-serif; background: #0a0e1a; color: #fff; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
   .card { background: #131a2c; border: 1px solid #2a3450; border-radius: 12px; padding: 30px; max-width: 400px; width: 100%; text-align: center; }
@@ -19,13 +19,19 @@
 <body>
   <div class="card">
     <h1>Connect Stripe Account</h1>
-    <p>Location: TEST<br>This creates a Stripe Express account for Test Location and sends you to onboarding.</p>
-    <button id="btn" onclick="connectStripe()">Connect Test Location</button>
+    <p id="desc">This creates a Stripe Express account for your facility and sends you to Stripe to finish setup.</p>
+    <button id="btn" onclick="connectStripe()">Connect Stripe</button>
     <div id="status"></div>
   </div>
 
 <script>
+// Uses the facility from ?location=CODE and the staff sign-in saved by the app.
+const CODE = (new URLSearchParams(location.search).get('location') || '').toUpperCase();
+function session() { try { return JSON.parse(localStorage.getItem('aps_session_v1') || 'null'); } catch { return null; } }
+if (!CODE) document.getElementById('desc').textContent = 'Open this from Tools in the app so it knows which facility to connect.';
 async function connectStripe() {
+  const sess = session();
+  if (!CODE || !sess) { document.getElementById('status').textContent = 'Open this from the app while signed in.'; document.getElementById('status').className = 'error'; return; }
   const btn = document.getElementById('btn');
   const status = document.getElementById('status');
   btn.disabled = true;
@@ -36,11 +42,11 @@ async function connectStripe() {
   try {
     const res = await fetch('/.netlify/functions/aps-connect-onboard', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sess.access_token },
       body: JSON.stringify({
-        locationCode: 'TEST',
-        locationName: 'Test Location',
-        email: 'parisispeedsb@gmail.com'
+        locationCode: CODE,
+        locationName: CODE,
+        email: (sess.user && sess.user.email) || undefined
       })
     });
 

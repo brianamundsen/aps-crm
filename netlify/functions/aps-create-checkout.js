@@ -26,7 +26,7 @@ exports.handler = async function (event) {
   let body;
   try { body = JSON.parse(event.body); } catch { return { statusCode: 400, body: "Invalid JSON" }; }
 
-  const { productId, contactId } = body;
+  const productId = parseInt(body.productId, 10), contactId = parseInt(body.contactId, 10);
   if (!productId || !contactId) return { statusCode: 400, body: "productId and contactId required" };
 
   const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
@@ -39,6 +39,8 @@ exports.handler = async function (event) {
     const contacts = await sbGet(`aps_contacts?id=eq.${contactId}&select=*`);
     if (!contacts.length) return { statusCode: 404, body: "Contact not found" };
     const contact = contacts[0];
+
+    if (String(contact.location_id) !== String(product.location_id)) return { statusCode: 400, body: "Contact and product are at different facilities" };
 
     const locations = await sbGet(`aps_locations?id=eq.${product.location_id}&select=code,stripe_account_id,stripe_onboarded`);
     const location = locations[0] || {};

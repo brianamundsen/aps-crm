@@ -72,7 +72,10 @@ td{padding:6px 8px;border-bottom:1px solid #1a2535;white-space:nowrap;overflow:h
 
 var SB_URL = "https://nghfnuhssyknbjagldxh.supabase.co";
 var SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5naGZudWhzc3lrbmJqYWdsZHhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDc0ODYsImV4cCI6MjA5NjYyMzQ4Nn0.OR40jInOS9VxFtLTK9vHYyFhuJVGwnUoYC60zEJI0CQ";
-var HDRS = {"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":"application/json","Prefer":"return=representation"};
+// Signed-in staff only: reuse the session saved by the main app.
+var SESS = null; try { SESS = JSON.parse(localStorage.getItem("aps_session_v1") || "null"); } catch (e) {}
+var HDRS = {"apikey":SB_KEY,"Authorization":"Bearer "+(SESS ? SESS.access_token : SB_KEY),"Content-Type":"application/json","Prefer":"return=representation"};
+if (!SESS || SESS.expires_at < Date.now()/1000) { document.addEventListener("DOMContentLoaded", function(){ document.body.innerHTML = '<div style="font-family:sans-serif;color:#e2e8f0;background:#060c18;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center"><div>Please sign in to the app first, then open Import from the Tools menu.<br><br><a href="index.html" style="color:#60a5fa">Go to sign in →</a></div></div>'; }); }
 
 var LOCATION = null;
 var CSV_ROWS = []; // array of objects keyed by header
@@ -142,7 +145,7 @@ document.getElementById("btn-find-location").onclick = async function() {
   var code = document.getElementById("location-code").value.trim().toUpperCase();
   if (!code) { document.getElementById("location-status").textContent = "Enter a location code."; return; }
   try {
-    var res = await fetch(SB_URL + "/rest/v1/aps_locations?code=eq." + encodeURIComponent(code) + "&select=*", {headers: HDRS});
+    var res = await fetch(SB_URL + "/rest/v1/aps_locations?code=eq." + encodeURIComponent(code) + "&select=id,name,code", {headers: HDRS});
     var rows = await res.json();
     if (!rows.length) {
       document.getElementById("location-status").innerHTML = '<div style="color:#f87171;font-size:12px;margin-top:6px">Location not found.</div>';
